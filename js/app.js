@@ -57,7 +57,6 @@
     size = size || 18;
     return '<svg class="icon" width="' + size + '" height="' + size + '" aria-hidden="true"><use href="#i-' + name + '"></use></svg>';
   }
-  function nl2br(s) { return esc(s).replace(/\n/g, "<br>"); }
   function curUser() { return M.getUser(App.state, App.state.currentUserId) || App.state.users[0]; }
   function curSession() { return M.getSession(App.state, App.state.currentUserId); }
   function nowMs() { return Date.now(); }
@@ -591,7 +590,7 @@
       var images = (msg.meta && msg.meta.images) || [];
       var imgs = images.length ? '<div class="bubble-images">' + images.map(function (im) { return '<img src="' + esc(im.dataUrl) + '" alt="' + esc(im.name || "图片") + '" />'; }).join("") + "</div>" : "";
       return '<div class="msg msg-user">' +
-        '<div class="msg-body"><div class="bubble">' + imgs + (msg.content ? nl2br(msg.content) : "") +
+        '<div class="msg-body"><div class="bubble">' + imgs + (msg.content ? U.mdToHtml(msg.content) : "") +
           (redacted ? '<span class="bubble-tag">' + icon("lock", 11) + " 已脱敏</span>" : "") +
           (unsafe ? '<span class="bubble-tag danger">' + icon("shield", 11) + " 未执行</span>" : "") +
         '</div><div class="msg-meta">' + esc(user.name) + " · " + t + (images.length ? " · " + images.length + " 张图片" : "") + "</div></div></div>";
@@ -600,7 +599,7 @@
     var modeTag = meta.mode === "llm" ? "在线模型" : (meta.mode === "explicit" ? "明确指令 · 同步" : (meta.mode === "blocked" ? "安全护栏" : "本地应答"));
     return '<div class="msg msg-ai">' +
       '<div class="msg-av">' + avatarHTML(BOT_USER, "avatar-sm avatar-bot") + "</div>" +
-      '<div class="msg-body"><div class="bubble">' + nl2br(msg.content) + "</div>" +
+      '<div class="msg-body"><div class="bubble">' + U.mdToHtml(msg.content) + "</div>" +
       memOpsHTML(meta.ops) +
       '<div class="msg-meta">班级小管家 · ' + t + ' · <span class="mode-tag">' + modeTag + "</span></div></div></div>";
   }

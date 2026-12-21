@@ -15,6 +15,59 @@
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
+  /* 轻量 Markdown 渲染（零依赖）：先整体转义，再套用安全的行内/块级语法。
+   * 只支持常见的排版子集，不允许原始 HTML、图片与 javascript: 链接。 */
+  function mdInline(s) {
+    var codes = [];
+    // 行内代码先摘出为占位符，避免其中的 * _ 等被当作强调
+    s = s.replace(/`([^`\n]+)`/g, function (m, c) { codes.push(c); return "\u0001C" + (codes.length - 1) + "\u0001"; });
+    // 链接：仅 http/https，URL 已转义，安全
+    s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, function (m, text, url) {
+      var u = url.replace(/&amp;/g, "&");
+      if (/^https?:\/\//i.test(u)) {
+        return '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + text + "</a>";
+      }
+      return text;
+    });
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+         .replace(/__([^_\n]+)__/g, "<strong>$1</strong>")
+         .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+         .replace(/(^|[^_])_([^_\n]+)_/g, "$1<em>$2</em>")
+         .replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+    return s.replace(/\u0001C(\d+)\u0001/g, function (m, i) { return "<code>" + codes[Number(i)] + "</code>"; });
+  }
+  function mdToHtml(md) {
+    var lines = String(md == null ? "" : md).split(/\r?\n/);
+    var out = [], list = null;
+    function closeList() { if (list) { out.push("</" + list + ">"); list = null; } }
+    for (var i = 0; i < lines.length; i++) {
+      var raw = lines[i];
+      // 围栏代码块：内容整体转义，不做行内解析
+      if (/^\s*```/.test(raw)) {
+        closeList();
+        var buf = [];
+        i++;
+        while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(esc(lines[i])); i++; }
+        out.push("<pre><code>" + buf.join("\n") + "</code></pre>");
+        continue;
+      }
+      var line = esc(raw);
+      if (/^\s*$/.test(line)) { closeList(); continue; }
+      var h = line.match(/^\s*(#{1,6})\s+(.*)$/);
+      if (h) { closeList(); var lv = h[1].length; out.push("<h" + lv + ">" + mdInline(h[2]) + "</h" + lv + ">"); continue; }
+      if (/^\s*(---+|\*\*\*+|___+)\s*$/.test(line)) { closeList(); out.push("<hr>"); continue; }
+      if (/^\s*&gt;\s?/.test(line)) { closeList(); out.push("<blockquote>" + mdInline(line.replace(/^\s*&gt;\s?/, "")) + "</blockquote>"); continue; }
+      var ul = line.match(/^\s*[-+*]\s+(.*)$/);
+      if (ul) { if (list !== "ul") { closeList(); out.push("<ul>"); list = "ul"; } out.push("<li>" + mdInline(ul[1]) + "</li>"); continue; }
+      var ol = line.match(/^\s*\d+\.\s+(.*)$/);
+      if (ol) { if (list !== "ol") { closeList(); out.push("<ol>"); list = "ol"; } out.push("<li>" + mdInline(ol[1]) + "</li>"); continue; }
+      closeList();
+      out.push("<p>" + mdInline(line) + "</p>");
+    }
+    closeList();
+    return out.join("");
+  }
+
   /* 确认框正文防御：剥离 script/style/iframe、on* 事件属性与 javascript: 协议。
    * 调用方对动态数据做的是 esc()，这里再兜底，防止未来调用方漏转义引入 XSS。 */
   function confirmText(s) {
@@ -232,7 +285,7 @@
   }
 
   return {
-    DAY: DAY, esc: esc, confirmText: confirmText, safeColor: safeColor, uid: uid, clone: clone, pad2: pad2,
+    DAY: DAY, esc: esc, mdToHtml: mdToHtml, confirmText: confirmText, safeColor: safeColor, uid: uid, clone: clone, pad2: pad2,
     startOfDay: startOfDay, endOfDay: endOfDay, addDays: addDays, daysBetween: daysBetween,
     weekdayIndex: weekdayIndex, weekdayCN: weekdayCN, weekdayCNFromIndex: weekdayCNFromIndex,
     fmtDate: fmtDate, fmtDateTime: fmtDateTime, fmtClock: fmtClock, fmtRelative: fmtRelative, fmtCountdown: fmtCountdown,

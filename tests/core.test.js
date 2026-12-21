@@ -1131,3 +1131,36 @@ test("本周X已过去时，通知文案与具体日期一致（改为下周）"
   assert.ok(notice.title.includes("下周"), "周六生成的本周五通知应改为下周：" + notice.title);
   assert.ok(/\d{4}-\d{2}-\d{2}/.test(notice.title), "应附具体日期");
 });
+
+// ============================================================
+// 12. 对话 Markdown 渲染
+// ============================================================
+test("Markdown 渲染：常见语法正确生成 HTML", () => {
+  const md = "# 标题\n正文 **加粗** 与 *斜体*，还有 `代码`。\n\n- 第一项\n- 第二项\n\n1. 步骤一\n2. 步骤二\n\n> 引用文字\n\n---\n\n~~删除~~";
+  const h = Util.mdToHtml(md);
+  assert.ok(h.includes("<h1>标题</h1>"));
+  assert.ok(h.includes("<strong>加粗</strong>"));
+  assert.ok(h.includes("<em>斜体</em>"));
+  assert.ok(h.includes("<code>代码</code>"));
+  assert.ok(h.includes("<ul>") && h.includes("<li>第一项</li>"));
+  assert.ok(h.includes("<ol>") && h.includes("<li>步骤一</li>"));
+  assert.ok(h.includes("<blockquote>引用文字</blockquote>"));
+  assert.ok(h.includes("<hr>"));
+  assert.ok(h.includes("<del>删除</del>"));
+});
+
+test("Markdown 渲染：安全转义，禁止脚本/事件/危险链接", () => {
+  const md = '<script>alert(1)</script>\n\n[点我](javascript:alert(2))\n\n[安全](https://example.com?a=1&b=2)\n\n```\n<script>x</script>\n```';
+  const h = Util.mdToHtml(md);
+  assert.equal(h.includes("<script>"), false);
+  assert.equal(h.includes("javascript:"), false, "javascript 链接应降级为纯文本");
+  assert.ok(h.includes('href="https://example.com?a=1&amp;b=2"'), "https 链接保留并转义");
+  assert.ok(h.includes("rel=\"noopener noreferrer\""));
+  assert.ok(h.includes("&lt;script&gt;"), "代码块内容应转义");
+});
+
+test("Markdown 渲染：行内代码内的强调标记不被解析", () => {
+  const h = Util.mdToHtml("用 `**star**` 表示强调");
+  assert.ok(h.includes("<code>**star**</code>"));
+  assert.equal(h.includes("<strong>"), false);
+});
