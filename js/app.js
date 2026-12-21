@@ -222,7 +222,7 @@
     } else {
       title = "登录";
       formHTML =
-        '<p class="login-hint">' + (registered.length ? "请输入用户名与密码。" : "还没有账号，请点下方“注册新用户”。") + "</p>" +
+        '<p class="login-hint">' + (registered.length ? "请输入用户名与密码。预设使用者（季侯笙 / 黎知然 / 谷一凡 / 刘远贺老师）初始密码统一为 123456，登录后请尽快修改。" : "还没有账号，请点下方“注册新用户”。") + "</p>" +
         '<input type="text" id="login-name" class="login-input" autocomplete="username" placeholder="用户名 / 姓名" />' +
         '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="密码" />';
       actionHTML =

@@ -280,10 +280,20 @@
     }
   ];
 
+  // 预设使用者的初始凭据：统一初始密码 123456（PBKDF2-SHA256 / 12 万次迭代 / 16 字节盐）。
+  // 仅用于教学演示的首次登录；登录页与设置页均提示尽快修改。用户自行改密后即被覆盖。
+  var DEFAULT_CREDENTIALS = {
+    u_jihousheng: { salt: "9c2fe0f54e1e4ccce6fdbf60c187a2f3", hash: "27075954ae1306f6fa71636329a1ea7d7121a55852ec2323a9074e79c85772cb", iterations: 120000 },
+    u_liranzhi: { salt: "b3d24260b7c991517a2ff24e606243f4", hash: "3ccb81302e4adebafe767d60ebab57977377860499b5d75db258c01e9431fe8d", iterations: 120000 },
+    u_guyifan: { salt: "42083d92554f443a7212d18d3f39cc53", hash: "f1215a26e116cdf6c854ed2fc86c0a0b867acbfe81c480cbe60603612efad558", iterations: 120000 },
+    u_liuyuanhe: { salt: "47b33e0508e6242f6e35e4e5b059c2a7", hash: "47cd3371ec37a2c1dd25c98146f2412fa1af4ca52323dd148e5d6e39f4d2da2e", iterations: 120000 }
+  };
+
   return {
     DEFAULT_CLASS_INFO: DEFAULT_CLASS_INFO,
     DEFAULT_MANUAL: DEFAULT_MANUAL,
     DEFAULT_USERS: DEFAULT_USERS,
+    DEFAULT_CREDENTIALS: DEFAULT_CREDENTIALS,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     MEMORY_TYPES: MEMORY_TYPES,
     PATH_LABELS: PATH_LABELS,

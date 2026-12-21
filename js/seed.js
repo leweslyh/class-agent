@@ -94,6 +94,8 @@
     return {
       schema: 1,
       users: Util.clone(Config.DEFAULT_USERS),
+      // 预设使用者初始密码 123456 的凭据；用户改密后覆盖，导出/导入不携带
+      credentials: Util.clone(Config.DEFAULT_CREDENTIALS),
       currentUserId: "u_jihousheng",
       classInfo: classInfo,
       manual: Util.clone(Config.DEFAULT_MANUAL),

@@ -801,7 +801,9 @@ test("数据导入：逐条过隐私与安全闸门，跳过 PII、投毒、越�
 // ============================================================
 test("本地密码登录：PBKDF2 派生、正确/错误密码、弱密码、导出与被遗忘权清理", async () => {
   const s = fresh();
-  assert.equal(Auth.hasPassword(s, "u_jihousheng"), false);
+  // 预设使用者带初始密码 123456
+  assert.equal(Auth.hasPassword(s, "u_jihousheng"), true);
+  assert.equal(await Auth.verifyPassword(s, "u_jihousheng", "123456"), true);
   const set = await Auth.setPassword(s, "u_jihousheng", "class12345");
   assert.equal(set.ok, true);
   assert.equal(Auth.hasPassword(s, "u_jihousheng"), true);
@@ -832,6 +834,20 @@ test("本地密码登录：PBKDF2 派生、正确/错误密码、弱密码、导
   assert.equal(Auth.hasPassword(wiped, "u_jihousheng"), false);
   await Auth.removePassword(s, "u_jihousheng");
   assert.equal(Auth.hasPassword(s, "u_jihousheng"), false);
+});
+
+test("预设使用者初始密码统一为 123456，且可各自改密", async () => {
+  const s = fresh();
+  const ids = ["u_jihousheng", "u_liranzhi", "u_guyifan", "u_liuyuanhe"];
+  for (const id of ids) {
+    assert.equal(Auth.hasPassword(s, id), true, id + " 应有初始密码");
+    assert.equal(await Auth.verifyPassword(s, id, "123456"), true, id + " 初始密码应为 123456");
+    assert.equal(await Auth.verifyPassword(s, id, "wrong"), false);
+  }
+  // 改密后初始密码失效
+  await Auth.setPassword(s, "u_guyifan", "newpass123");
+  assert.equal(await Auth.verifyPassword(s, "u_guyifan", "123456"), false);
+  assert.equal(await Auth.verifyPassword(s, "u_guyifan", "newpass123"), true);
 });
 
 // ============================================================
