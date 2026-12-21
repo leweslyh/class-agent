@@ -163,6 +163,51 @@
     return rows;
   }
 
+  /* 班主任对话式修改班级档案：把自然语言更正映射到 classInfo 的具体字段。
+   * 入参 text 是显式指令（如“把班主任改成王强”“教室改到三楼 X06”“把班长换成李明”）。
+   * 返回 {ok, field, before, after, official}；无法识别返回 {ok:false}。 */
+  function applyClassEdit(info, text) {
+    var s = String(text || "").trim();
+    info = info || {};
+    // 统一抽取“把 X 改成/换成/改为 Y”或“X 是/为 Y”
+    var m = s.match(/(?:把|将)?\s*(班主任|语文老师|数学老师|英语老师|科学老师|音乐老师|美术老师|信息技术老师|体育老师|班长|副班长|学习委员|劳动委员|体育委员|生活委员|文艺委员|语文课代表|数学课代表|英语课代表|科学课代表|图书管理员|教室|班级人数|班主任办公室|答疑时间)\s*(?:改成|改为|换成|改到|调到|是|为|=)\s*([^，。；,.;!?！？\n]{1,30})/);
+    if (!m) return { ok: false };
+    var field = m[1], val = String(m[2]).trim().replace(/[。！？；]$/, "");
+    if (!val) return { ok: false };
+
+    function done(f, before, after) {
+      return { ok: true, field: f, before: before, after: after, official: before };
+    }
+    // 班主任
+    if (field === "班主任") {
+      var before = info.teacher || "";
+      var keep = (before.match(/[（(].*$/) || [""])[0];
+      info.teacher = val + keep;
+      return done("班主任", before, info.teacher);
+    }
+    // 各科老师（含语文，语文老师即班主任的任教科目，单独字段）
+    var teachers = info.teachers || [];
+    var subject = field.replace(/老师$/, "");
+    if (/(语文|数学|英语|科学|音乐|美术|信息技术|体育)/.test(field)) {
+      var t = teachers.find(function (x) { return x.subject === subject; });
+      if (t) { var tb = t.name; t.name = val; return done(subject + "老师", tb, val); }
+      if (subject === "语文") { var cb = info.teacher || ""; var kp = (cb.match(/[（(].*$/) || [""])[0]; info.teacher = val + kp; return done("班主任", cb, info.teacher); }
+    }
+    // 班干部 / 课代表
+    var monitors = info.monitors || [];
+    var mon = monitors.find(function (x) { return x.role === field; });
+    if (mon) { var mb = mon.name; mon.name = val; return done(field, mb, val); }
+    // 教室
+    if (field === "教室") { var rb = info.classroom || ""; info.classroom = val; return done("教室", rb, val); }
+    // 班级人数
+    if (field === "班级人数") { var nb = info.classSize || ""; info.classSize = val + " 人（示例教学班）"; return done("班级人数", nb, info.classSize); }
+    // 班主任办公室
+    if (field === "班主任办公室") { var ob = info.teacherOffice || ""; info.teacherOffice = val; return done("班主任办公室", ob, val); }
+    // 答疑时间
+    if (field === "答疑时间") { var hb = info.teacherOfficeHours || ""; info.teacherOfficeHours = val; return done("答疑时间", hb, val); }
+    return { ok: false };
+  }
+
   function summarize(info) {
     return {
       days: (info.timetable && info.timetable.days || []).length,
@@ -184,6 +229,7 @@
     formatClassInfo: formatClassInfo,
     getDayIndex: getDayIndex,
     findConflict: findConflict,
+    applyClassEdit: applyClassEdit,
     searchList: searchList,
     summarize: summarize
   };

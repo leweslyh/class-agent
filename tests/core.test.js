@@ -1201,3 +1201,53 @@ test("ASR：WAV 编码产生合法 RIFF 头与 16bit PCM", () => {
     assert.equal(v.getUint16(34, true), 16); // 16bit
   });
 });
+
+// ============================================================
+// 14. 班主任对话式修改班级档案，学生无权限
+// ============================================================
+test("班主任可通过对话修改班级档案（长期记忆），学生被拒绝", async () => {
+  const s = fresh();
+  // 班主任对话式修改
+  const teacherSay = (text) => Memory.handleExplicit(s, text, {
+    now: NOW, userId: "u_liuyuanhe", privacy: Privacy.analyze(text), security: Security.inspect(text, { sourceKind: "user" })
+  });
+  let r = teacherSay("把班主任改成王强");
+  assert.ok(r && r.handled && r.command === "class_edit", "班主任应能对话式修改档案");
+  assert.ok(s.classInfo.teacher.indexOf("王强") === 0, "档案班主任应被更新");
+  assert.match(r.reply, /已更新班级档案/);
+  // 老师改教室 / 班长
+  r = teacherSay("把教室改成三楼 X06 教室");
+  assert.ok(r && r.command === "class_edit");
+  assert.ok(s.classInfo.classroom.includes("X06"));
+  r = teacherSay("把班长换成李明");
+  assert.ok(r && r.command === "class_edit");
+  assert.equal(s.classInfo.monitors.find(m => m.role === "班长").name, "李明");
+  // 审计记录
+  assert.ok(s.audit.some(e => e.action === "class_edit" && e.actorId === "u_liuyuanhe"));
+
+  // 学生说同样的话：不能改档案，应被当普通写入走或拒绝，档案不变
+  const before = JSON.stringify(s.classInfo);
+  const studentR = Memory.handleExplicit(s, "把班主任改成赵六", {
+    now: NOW, userId: "u_jihousheng", privacy: Privacy.analyze("把班主任改成赵六"), security: Security.inspect("把班主任改成赵六", { sourceKind: "user" })
+  });
+  assert.equal(JSON.stringify(s.classInfo), before, "学生不能修改班级档案");
+  assert.ok(!studentR || studentR.command !== "class_edit");
+});
+
+test("applyClassEdit 仅识别受支持的档案字段，不误改无关文本", () => {
+  const info = JSON.parse(JSON.stringify(Config.DEFAULT_CLASS_INFO));
+  assert.equal(Archive.applyClassEdit(info, "今天下午有什么课？").ok, false);
+  assert.equal(Archive.applyClassEdit(info, "我最喜欢的水果是苹果").ok, false);
+  assert.equal(Archive.applyClassEdit(info, "把班级人数改成 40").ok, true);
+  assert.ok(info.classSize.includes("40"));
+});
+
+test("班级档案更新后，离线问答同步反映新老师姓名（不再硬编码）", async () => {
+  const s = fresh();
+  Memory.handleExplicit(s, "把班主任改成王强", {
+    now: NOW, userId: "u_liuyuanhe", privacy: Privacy.analyze("把班主任改成王强"), security: Security.inspect("把班主任改成王强", { sourceKind: "user" })
+  });
+  const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "班主任是谁？", now: NOW });
+  assert.match(r.reply, /王强/);
+  assert.equal(r.reply.includes("刘远贺老师"), false);
+});

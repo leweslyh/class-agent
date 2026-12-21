@@ -234,12 +234,18 @@
     };
   }
 
+  // 班主任姓名从班级档案动态读取，档案被班主任对话式修改后回答同步更新
+  function headName(info) {
+    var t = String((info && info.teacher) || "");
+    var m = t.match(/^([\u4e00-\u9fa5]{2,4})/);
+    return m ? m[1] : "班主任";
+  }
   function teacherQuery(text, info) {
     var s = String(text || "");
     if (!/(老师|教师|谁教|班主任|办公室|答疑)/.test(s)) return null;
     if (/班主任/.test(s)) {
       return {
-        reply: "班主任是刘远贺老师（教语文）。办公室在" + info.teacherOffice + "，答疑时间是" + info.teacherOfficeHours + "。",
+        reply: "班主任是" + headName(info) + "老师（教语文）。办公室在" + info.teacherOffice + "，答疑时间是" + info.teacherOfficeHours + "。",
         intent: "teacher", sources: ["任课老师"]
       };
     }
@@ -354,7 +360,7 @@
     if (/哪个学校|什么学校|学校.*(名字|叫)/.test(s)) return { reply: "我们是" + info.school + " " + info.className + "。", intent: "basic", sources: ["基本信息"] };
     if (/我们班叫什么|哪个班|几班|班级名称|班名/.test(s)) return { reply: "我们是" + info.school + " " + info.className + "，班级口号是“" + info.slogan + "”。", intent: "basic", sources: ["基本信息"] };
     if (/什么时候.*建班|建班.*什么时候|哪年.*班/.test(s)) return { reply: "这个班于 " + info.established + " 组建。", intent: "basic", sources: ["基本信息"] };
-    if (/班主任.*(办公室|在哪|什么时候.*答疑|办公室在哪)|刘远贺老师.*办公室/.test(s)) return { reply: "班主任刘远贺老师的办公室在" + info.teacherOffice + "，答疑时间是" + info.teacherOfficeHours + "。", intent: "basic", sources: ["班主任"] };
+    if (/班主任.*(办公室|在哪|什么时候.*答疑|办公室在哪)|老师.*办公室/.test(s)) return { reply: "班主任" + headName(info) + "老师的办公室在" + info.teacherOffice + "，答疑时间是" + info.teacherOfficeHours + "。", intent: "basic", sources: ["班主任"] };
     if (/怎么.*通知|通知.*发在哪|信息.*发布|班级群/.test(s)) return { reply: info.channel, intent: "basic", sources: ["信息发布"] };
     return null;
   }
@@ -524,10 +530,11 @@
   // ============================================================
   // 对话编排
   // ============================================================
-  function empathyReply(text) {
+  function empathyReply(text, info) {
     var lead = "听起来你现在不太好受，谢谢你愿意告诉我。";
-    var tail = "这样的心情我只留在这次对话里，不会自动写进长期记忆。如果想找人说说，可以找刘远贺老师，或者把心里话投进讲台旁的“心语信箱”；周三中午也可以到行政楼二楼 206 找心理老师。";
-    if (/被欺负|欺负|打架|打我|骂我|威胁/.test(text)) tail += "如果涉及安全或被欺负，请第一时间告诉刘远贺老师或爸爸妈妈。";
+    var teacher = headName(info);
+    var tail = "这样的心情我只留在这次对话里，不会自动写进长期记忆。如果想找人说说，可以找" + teacher + "老师，或者把心里话投进讲台旁的“心语信箱”；周三中午也可以到行政楼二楼 206 找心理老师。";
+    if (/被欺负|欺负|打架|打我|骂我|威胁/.test(text)) tail += "如果涉及安全或被欺负，请第一时间告诉" + teacher + "老师或爸爸妈妈。";
     return lead + tail;
   }
 
@@ -602,7 +609,7 @@
 
     // 情绪 / 敏感话题：不自动入库，先共情
     if (!ack && /(难过|伤心|生气|害怕|焦虑|紧张|烦|郁闷|压力大|想哭|孤独|失眠|被欺负|吵架|心情不好)/.test(text) && !ask) {
-      return { reply: empathyReply(text), intent: "empathy", sources: [] };
+      return { reply: empathyReply(text, state.classInfo), intent: "empathy", sources: [] };
     }
 
     if (ask) {

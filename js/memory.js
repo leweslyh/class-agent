@@ -895,11 +895,31 @@
    */
   function handleExplicit(state, rawText, opts) {
     opts = opts || {};
-    var parsed = parseExplicit(rawText);
-    if (!parsed) return null;
     var now = opts.now || Date.now();
     var userId = opts.userId || state.currentUserId;
     var user = getUser(state, userId);
+
+    // 班主任对话式修改班级档案（班级长期记忆）：仅可信班主任可用，学生无此权限。
+    // 放在 parseExplicit 之前，因为“把班主任改成王强”不属于个人记忆指令。
+    if (Config.isHeadTeacher(user)) {
+      var classEdit = Archive.applyClassEdit(state.classInfo, rawText);
+      if (classEdit.ok) {
+        logAudit(state, {
+          at: now, action: "class_edit", path: "explicit", scope: "class", ownerId: "class", audience: "all",
+          title: "班主任更新班级档案", summary: "班主任把「" + classEdit.field + "」从「" + classEdit.before + "」改为「" + classEdit.after + "」",
+          status: "ok", risk: null
+        }, actorOf(user, user.id));
+        var ceEvent = { stage: "explicit", status: "ok", text: "对话式更新班级档案", detail: "「" + classEdit.field + "」：" + classEdit.before + " → " + classEdit.after };
+        var ceOps = [{ kind: "update", path: "explicit", text: "更新班级档案", detail: classEdit.field + "：" + classEdit.before + " → " + classEdit.after, status: "ok" }];
+        return respondWithResult({
+          handled: true, command: "class_edit", reply: "已更新班级档案：「" + classEdit.field + "」从「" + classEdit.before + "」改为「" + classEdit.after + "」。全班同学下次问起就会按新档案回答。",
+          ops: ceOps, events: [ceEvent], privacy: opts.privacy, security: opts.security
+        });
+      }
+    }
+
+    var parsed = parseExplicit(rawText);
+    if (!parsed) return null;
     var session = getSession(state, userId);
     var sessionId = opts.sessionId || session.id;
     var owner = ownerOf(userId);
