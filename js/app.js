@@ -193,6 +193,16 @@
     return (App.state.users || []).filter(function (u) { return Auth.hasPassword(App.state, u.id); });
   }
 
+  // 注册身份下拉：学生 / 老师 / 其他 / 自定义；选“自定义”时显示输入框
+  function identitySelectHTML() {
+    var list = Config.REGISTER_IDENTITIES || [];
+    var opts = list.map(function (x) {
+      return '<option value="' + esc(x.label) + '">' + esc(x.label) + (x.role === "teacher" ? "（可维护班级档案）" : "") + "</option>";
+    }).join("");
+    return '<select id="login-new-role" class="login-input login-select" aria-label="身份">' + opts + "</select>" +
+      '<input type="text" id="login-new-identity-custom" class="login-input" maxlength="12" placeholder="请输入自定义身份（1—12 字）" hidden />';
+  }
+
   function renderLogin() {
     var root = document.getElementById("login-root");
     if (!root) return;
@@ -213,7 +223,7 @@
       formHTML =
         '<p class="login-hint">填写用户名与密码，注册后拥有独立的对话与私人记忆空间。</p>' +
         '<input type="text" id="login-new-name" class="login-input" maxlength="6" placeholder="用户名 / 姓名（1—6 字）" />' +
-        '<select id="login-new-role" class="login-input login-select"><option value="student">身份：同学</option><option value="teacher">身份：班主任</option></select>' +
+        identitySelectHTML() +
         '<input type="password" id="login-new-pwd" class="login-input" autocomplete="new-password" placeholder="设置密码（6—64 位）" />' +
         '<input type="password" id="login-new-confirm" class="login-input" autocomplete="new-password" placeholder="再输入一次密码" />';
       actionHTML =
@@ -255,6 +265,15 @@
         '<div class="login-actions">' + actionHTML + "</div>" +
         '<div class="login-foot">' + icon("shield", 12) + footHTML + "</div>" +
       "</div></div>";
+    if (isRegister) {
+      var sel = document.getElementById("login-new-role");
+      var custom = document.getElementById("login-new-identity-custom");
+      if (sel && custom) {
+        var syncCustom = function () { custom.hidden = sel.value !== "自定义"; };
+        sel.addEventListener("change", syncCustom);
+        syncCustom();
+      }
+    }
     trapFocus(root.querySelector(".login-card"));
     setTimeout(function () {
       var i = isRegister ? document.getElementById("login-new-name")
@@ -282,7 +301,14 @@
     var user;
     if (isRegister) {
       var name = String((document.getElementById("login-new-name") || {}).value || "").trim();
-      var role = (document.getElementById("login-new-role") || {}).value === "teacher" ? "teacher" : "student";
+      var identity = String((document.getElementById("login-new-role") || {}).value || "学生");
+      var role = Config.identityRole(identity);
+      var customTitle = String((document.getElementById("login-new-identity-custom") || {}).value || "").trim();
+      if (identity === "自定义") {
+        if (customTitle.length < 1 || customTitle.length > 12) { fail("自定义身份请填 1—12 个字"); return; }
+        if (P.analyze(customTitle).hasSensitive) { fail("这个身份包含需要隐藏的隐私信息，请换一个"); return; }
+      }
+      var title = identity === "自定义" ? customTitle : identity;
       var pwd = (document.getElementById("login-new-pwd") || {}).value || "";
       var confirm = (document.getElementById("login-new-confirm") || {}).value || "";
       if (name.length < 1 || name.length > 6) { fail("姓名或昵称请填 1—6 个字"); return; }
@@ -299,7 +325,7 @@
       if (!user) {
         user = {
           id: newId, name: name, role: role,
-          title: role === "teacher" ? "班主任" : "同学",
+          title: title,
           color: USER_COLORS[App.state.users.length % USER_COLORS.length],
           avatar: name.slice(0, 1)
         };

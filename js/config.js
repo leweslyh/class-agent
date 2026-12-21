@@ -289,12 +289,28 @@
     u_liuyuanhe: { salt: "47b33e0508e6242f6e35e4e5b059c2a7", hash: "47cd3371ec37a2c1dd25c98146f2412fa1af4ca52323dd148e5d6e39f4d2da2e", iterations: 120000 }
   };
 
+  // 注册可选身份：通用分类，不绑定班级档案里的具体岗位。
+  // role 是权限角色（仅 teacher 可维护班级档案、审批待确认项），title 是展示身份。
+  // "自定义"由用户在注册页填写具体身份文字，权限按最小权限（student）处理。
+  var REGISTER_IDENTITIES = [
+    { label: "学生", role: "student" },
+    { label: "老师", role: "teacher" },
+    { label: "其他", role: "student" },
+    { label: "自定义", role: "student" }
+  ];
+  function identityRole(label) {
+    var hit = REGISTER_IDENTITIES.find(function (x) { return x.label === label; });
+    return hit ? hit.role : "student";
+  }
+
   return {
     DEFAULT_CLASS_INFO: DEFAULT_CLASS_INFO,
     DEFAULT_MANUAL: DEFAULT_MANUAL,
     DEFAULT_USERS: DEFAULT_USERS,
     DEFAULT_CREDENTIALS: DEFAULT_CREDENTIALS,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
+    REGISTER_IDENTITIES: REGISTER_IDENTITIES,
+    identityRole: identityRole,
     MEMORY_TYPES: MEMORY_TYPES,
     PATH_LABELS: PATH_LABELS,
     SCOPE_LABELS: SCOPE_LABELS,

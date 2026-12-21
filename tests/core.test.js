@@ -854,6 +854,16 @@ test("设备自动识别：手机横竖屏 / iPad / 桌面 / 窄窗桌面都能�
   assert.equal(narrowDesktop.mode, "tablet", "桌面窄窗按可用宽度降级为平板布局");
 });
 
+test("注册身份为学生/老师/其他/自定义四类，并正确映射到权限角色", () => {
+  const list = Config.REGISTER_IDENTITIES;
+  assert.deepEqual(list.map(x => x.label), ["学生", "老师", "其他", "自定义"]);
+  assert.equal(Config.identityRole("学生"), "student");
+  assert.equal(Config.identityRole("其他"), "student");
+  assert.equal(Config.identityRole("自定义"), "student", "自定义按最小权限处理");
+  assert.equal(Config.identityRole("老师"), "teacher", "仅老师拥有管理权限");
+  assert.equal(Config.identityRole("未知身份"), "student", "未知身份按最小权限处理");
+});
+
 test("旧缓存状态导入后回填预设凭据，切换预设用户仍需密码", async () => {
   // 模拟旧版本保存的状态：用户齐全但完全没有 credentials 字段
   const old = fresh();
