@@ -51,12 +51,17 @@
     if (isNaN(v)) return 3;
     return Math.max(1, Math.min(5, v));
   }
-  function logAudit(state, e) {
+  function logAudit(state, e, actor) {
+    // 兼容两种调用：logAudit(state, Object.assign({...}, actorOf(user))) 与
+    // logAudit(state, {...}, actorOf(user))。此前第三参数被丢弃，导致审计操作者
+    // 全部记为“system”，这里统一合并回来。
+    var actorId = (actor && actor.actorId) || e.actorId || "system";
+    var actorName = (actor && actor.actorName) || e.actorName || "系统";
     var item = {
       id: Util.uid("aud"),
       at: e.at || Date.now(),
-      actorId: e.actorId || "system",
-      actorName: e.actorName || "系统",
+      actorId: actorId,
+      actorName: actorName,
       action: e.action || "note",
       path: e.path || "system",
       scope: e.scope || "personal",
@@ -187,7 +192,11 @@
       var diff;
       if (parsed.prefix === "下周") diff = (7 - cur) + parsed.weekday;
       else if (parsed.prefix === "下下周") diff = (14 - cur) + parsed.weekday;
-      else if (parsed.prefix === "本周" || parsed.prefix === "这周") diff = parsed.weekday - cur;
+      else if (parsed.prefix === "本周" || parsed.prefix === "这周") {
+        diff = parsed.weekday - cur;
+        // 若本周那天已过去，顺延到下一周，避免生成“创建即过期”的日程
+        if (diff < 0) diff += 7;
+      }
       else diff = (parsed.weekday - cur + 7) % 7;
       return { targetDayStart: base + diff * DAY, label: parsed.label, weekday: parsed.weekday };
     }
@@ -571,9 +580,11 @@
     var path = opts.path || "auto";
     var expiresAt = null;
     var ttlDays = cand.ttlDays == null ? null : cand.ttlDays;
-    if (cand.expiresAt != null && ttlDays != null) expiresAt = cand.expiresAt;
+    // 优先采用显式 expiresAt；否则由 ttlDays 推算。两者可独立存在，不再互相覆盖。
+    if (cand.expiresAt != null) expiresAt = cand.expiresAt;
     else if (ttlDays != null) expiresAt = now + ttlDays * DAY;
-    if (expiresAt != null && expiresAt <= now && ttlDays == null) expiresAt = null;
+    // 任何已过期的绝对时间都不应落成“创建即失效”的记忆；统一置空（永久保留）。
+    if (expiresAt != null && expiresAt <= now) expiresAt = null;
     return {
       id: Util.uid("mem"),
       ownerId: ownerId,
@@ -601,7 +612,7 @@
       tags: cand.tags ? cand.tags.slice(0, 8) : [],
       version: 1,
       revisions: [],
-      expiresAt: ttlDays == null ? null : expiresAt,
+      expiresAt: expiresAt,
       reinforceCount: 0,
       createdBy: opts.userId || "system",
       sessionId: opts.sessionId || null
@@ -706,21 +717,28 @@
   };
   function scrubOneSession(ses, list) {
     if (!ses || !list.length) return;
+    // list 已按长度降序，正则分支按同样顺序匹配，可保证长词先被替换（与原 split/join 顺序一致）
+    var re = new RegExp(list.map(Util.escapeRegExp).join("|"), "g");
     function scrubStr(str) {
       var s = String(str);
-      for (var i = 0; i < list.length; i++) if (s.indexOf(list[i]) >= 0) s = s.split(list[i]).join("（已遗忘）");
-      return s;
+      re.lastIndex = 0;
+      return re.test(s) ? s.replace(re, "（已遗忘）") : s;
+    }
+    // 对结构化字段先序列化再探测：未命中关键词时保持原对象引用，避免无谓的 JSON 深拷贝
+    function scrubJson(value) {
+      try {
+        var s = JSON.stringify(value);
+        re.lastIndex = 0;
+        if (!re.test(s)) return value;
+        return JSON.parse(s.replace(re, "（已遗忘）"));
+      } catch (e) { return value; /* ignore */ }
     }
     (ses.messages || []).forEach(function (m) {
       if (!m) return;
       if (m.content) m.content = scrubStr(m.content);
-      if (m.meta) {
-        try { m.meta = JSON.parse(scrubStr(JSON.stringify(m.meta))); } catch (e) { /* ignore */ }
-      }
+      if (m.meta) m.meta = scrubJson(m.meta);
     });
-    if (ses.lastTurn) {
-      try { ses.lastTurn = JSON.parse(scrubStr(JSON.stringify(ses.lastTurn))); } catch (e) { /* ignore */ }
-    }
+    if (ses.lastTurn) ses.lastTurn = scrubJson(ses.lastTurn);
     if (ses.summary) ses.summary = scrubStr(ses.summary);
   }
   function scrubSessions(state, ownerId, texts) {
@@ -729,7 +747,9 @@
       .sort(function (a, b) { return b.length - a.length; });
     if (!list.length) return;
     if (ownerId === "class") {
+      // 班级共享记忆对所有用户可见，需 scrub 全部会话 + 全部整合摘要，不能提前 return。
       Object.keys(state.sessions).forEach(function (uid) { scrubOneSession(state.sessions[uid], list); });
+      (state.consolidations || []).forEach(function (c) { scrubConsolidation(c, list); });
       return;
     }
     if (String(ownerId).indexOf("user:") !== 0) return;
@@ -738,6 +758,11 @@
     // 会话整合摘要里也不能留下相关内容
     (state.consolidations || []).forEach(function (c) {
       if (c.userId !== uid) return;
+      scrubConsolidation(c, list);
+    });
+  }
+  function scrubConsolidation(c, list) {
+      if (!c) return;
       if (Array.isArray(c.titles)) {
         c.titles = c.titles.map(function (t) {
           return list.some(function (x) { return String(t) === x || String(t).indexOf(x) >= 0; }) ? "已遗忘的记忆" : t;
@@ -748,7 +773,6 @@
         list.forEach(function (x) { if (sum.indexOf(x) >= 0) sum = sum.split(x).join("（已遗忘）"); });
         c.summary = sum;
       }
-    });
   }
   function memoryForgottenTexts(m) {
     var texts = [m.content, m.value || ""];
@@ -859,9 +883,10 @@
     var session = getSession(state, userId);
     var sessionId = opts.sessionId || session.id;
     var owner = ownerOf(userId);
-    var privacy = Privacy.analyze(rawText);
-    var safeText = privacy.sanitized;
-    var security = Security.inspect(rawText, { sourceKind: "user" });
+    // 支持调用方注入已算好的脱敏/安全结果（agent 层）。若未注入则自行计算，保持独立可用。
+    var privacy = opts.privacy || Privacy.analyze(rawText);
+    var safeText = opts.safeText != null ? opts.safeText : privacy.sanitized;
+    var security = opts.security || Security.inspect(rawText, { sourceKind: "user" });
     var events = [];
     var ops = [];
 
@@ -982,6 +1007,18 @@
     if (parsed.type === "update") {
       var upTarget = parsed.target;
       var upValue = parsed.value;
+      // 更正目标也可能夹带隐私（如“更正13812345678为123”），同样必须校验并拒绝。
+      var safeTargetCheck = Privacy.analyze(upTarget);
+      if (safeTargetCheck.hasSensitive || Privacy.hasHiddenToken(upTarget) || Privacy.hasHiddenToken(safeTargetCheck.sanitized)) {
+        logAudit(state, {
+          at: now, action: "reject_pii", path: "explicit", scope: "personal", ownerId: owner, audience: owner,
+          title: "隐私拦截", summary: "更正被拒绝：要更正的对象含" + (safeTargetCheck.summary || "隐私占位") + "，未写入",
+          status: "blocked", risk: "pii"
+        }, actorOf(user));
+        pushEvent("privacy", "blocked", "隐私拦截", "更正对象含隐私，拒绝写入");
+        ops.push({ kind: "reject", path: "explicit", text: "拒绝写入", detail: "要更正的对象含 " + (safeTargetCheck.summary || "隐私信息"), status: "danger" });
+        return respondWithResult({ handled: true, command: "update", blocked: true, reply: "更正没有生效：你要更正的对象里包含" + (safeTargetCheck.summary || "隐私信息") + "，这类信息不能写进长期记忆。旧记忆保持不变。", ops: ops, events: events, privacy: privacy, security: security });
+      }
       var safeValueCheck = Privacy.analyze(parsed.value);
       if (safeValueCheck.hasSensitive || Privacy.hasHiddenToken(upValue)) {
         logAudit(state, {
@@ -1189,8 +1226,35 @@
   // ============================================================
   function deleteMemoryRecord(state, memory) {
     scrubAuditForMemory(state, memory.id, memory.type);
-    scrubSessions(state, memory.ownerId, memoryForgottenTexts(memory));
+    var texts = memoryForgottenTexts(memory);
+    scrubSessions(state, memory.ownerId, texts);
+    scrubPendingForTexts(state, memory.ownerId, texts);
     removeMemoryById(state, memory.id);
+  }
+  /* 单条删除时，待确认队列里若仍留有同一内容的明文，也要按被遗忘权清除 */
+  function scrubPendingForTexts(state, ownerId, texts) {
+    var list = (texts || []).filter(function (t) { return typeof t === "string" && t.trim().length >= 2; });
+    if (!list.length) return;
+    function scrubObj(v) {
+      if (v == null) return v;
+      if (typeof v === "string") {
+        list.forEach(function (x) { if (v.indexOf(x) >= 0) v = v.split(x).join("（已遗忘）"); });
+        return v;
+      }
+      if (Array.isArray(v)) return v.map(scrubObj);
+      if (typeof v === "object") {
+        Object.keys(v).forEach(function (k) { v[k] = scrubObj(v[k]); });
+        return v;
+      }
+      return v;
+    }
+    (state.pending || []).forEach(function (p) {
+      if (p.ownerId !== ownerId) return;
+      p.candidate = scrubObj(p.candidate);
+      p.sourceText = scrubObj(p.sourceText);
+      p.reason = scrubObj(p.reason);
+      if (p.conflict) p.conflict = scrubObj(p.conflict);
+    });
   }
 
   function slotHintsFromTarget(target) {
@@ -1754,7 +1818,9 @@
     var generic = /(你记得我什么|记得我什么|你了解我什么|我的记忆|你记住了我什么|关于我的记忆)/.test(String(query || ""));
     var hints = slotHintsFromQuery(query);
     var rows = [];
-    listAccessible(state, userId, { now: now }).forEach(function (m) {
+    // opts.accessible 为可选的内部预筛集合（须用同一 now 生成）；不传时行为与原实现一致
+    var pool = opts.accessible != null ? opts.accessible : listAccessible(state, userId, { now: now });
+    pool.forEach(function (m) {
       var rel = computeRelevance(m, query, hints, generic);
       if (rel < 0.16) return;
       var ageDays = Math.max(0, (now - (m.updatedAt || m.createdAt)) / DAY);
@@ -1990,8 +2056,9 @@
       if (msg.meta && msg.meta.changedMemoryIds) msg.meta.changedMemoryIds.forEach(function (id) { touchedIds[id] = 1; });
     });
     ops.forEach(function (op) { if (op.memoryId) touchedIds[op.memoryId] = 1; });
-    // 本会话新增/更新的记忆
-    listAccessible(state, userId, { now: now }).forEach(function (m) {
+    // 本会话新增/更新的记忆；同时预筛一次，供下方轻量检索复用（避免逐条消息重复全量过滤）
+    var accessible = listAccessible(state, userId, { now: now });
+    accessible.forEach(function (m) {
       if (m.ownerId === owner && m.sessionId === session.id) touchedIds[m.id] = 1;
     });
     var touched = Object.keys(touchedIds).map(function (id) {
@@ -2000,7 +2067,7 @@
     // 补充与本次用户消息相关、且已被自动整理的当前记忆标题
     if (!touched.length) {
       msgs.forEach(function (msg) {
-        var rows = retrieve(state, userId, msg.content || "", { now: now, limit: 2 });
+        var rows = retrieve(state, userId, msg.content || "", { now: now, limit: 2, accessible: accessible });
         rows.forEach(function (r) { if (r.memory.ownerId === owner && touched.indexOf(r.memory) < 0) touched.push(r.memory); });
       });
     }
@@ -2064,10 +2131,15 @@
 
     var keptAudit = [];
     (state.audit || []).forEach(function (e) {
-      var personal = e.ownerId === owner && e.scope !== "class";
-      if (personal) removed.audit += 1; else keptAudit.push(e);
+      // 凡是与该用户相关（本人操作、以本人为对象、本人私有）的记录都删除，
+      // 仅保留 scope=class 的公共审计（不含任何明文隐私）。
+      var isClass = e.scope === "class";
+      var related = !isClass && (e.ownerId === owner || e.actorId === userId || e.audience === owner);
+      if (related) removed.audit += 1; else keptAudit.push(e);
     });
     state.audit = keptAudit;
+    // 维护计数里也可能残留该用户的可见项，一并清除
+    if (state.lastMaintenanceByUser && state.lastMaintenanceByUser[userId]) delete state.lastMaintenanceByUser[userId];
 
     if (!keepSession) {
       state.sessions[userId] = { id: Util.uid("ses"), startedAt: now, messages: [], lastTurn: null };

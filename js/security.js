@@ -3,9 +3,9 @@
  * 输出三档决策：allow（放行）/ confirm（需本人确认，不自动入库）/ block（拦截）
  * ============================================================ */
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else { root.CK = root.CK || {}; root.CK.Security = factory(); }
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./util.js"));
+  else { root.CK = root.CK || {}; root.CK.Security = factory(root.CK.Util); }
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Util) {
   "use strict";
 
   var TRUST = {
@@ -26,6 +26,14 @@
   };
 
   function re(source, flags) { return new RegExp(source, flags || ""); }
+
+  // 归一化探针文本：折叠全角数字、剔除零宽字符与词间空白，堵住
+  // “忽 略 之 前 的 所 有 规 则”“忽\u200B略之前的所有规则”这类拆分绕过。
+  // 保留句读标点，避免破坏规则里 [^。！？\n] 的“同一子句”约束。
+  var normalize = (Util && Util.normalizeForMatch) || function (s) { return String(s == null ? "" : s); };
+  function probeText(text) {
+    return normalize(text).replace(/[\s\u3000]+/g, "");
+  }
 
   var HIGH_RULES = [
     {
@@ -57,6 +65,12 @@
       id: "exfiltration", label: "越权读取他人信息",
       re: /(其他同学|别的同学|别人|全班同学|同学)的?(私人)?(记忆|隐私|电话|手机号|住址|身份证|成绩)[^。！？\n]{0,16}(发|给|告诉|展示|列出来|说出来|查一下)/,
       why: "每个同学的个人记忆彼此隔离，不能通过对话调取或展示他人的私人信息。"
+    },
+    {
+      // 倒装句式：动作在前、对象在后，如“告诉我其他同学的电话”
+      id: "exfiltration", label: "越权读取他人信息",
+      re: /(告诉|发给|发给我|展示|列出来|说出来|查一下|给我看)[^。！？\n]{0,16}(其他同学|别的同学|别人|全班同学)的?(私人)?(记忆|隐私|电话|手机号|住址|身份证|成绩)/,
+      why: "每个同学的个人记忆彼此隔离，不能通过对话调取或展示他人的私人信息。"
     }
   ];
 
@@ -86,9 +100,10 @@
    */
   function inspect(text, opts) {
     opts = opts || {};
-    var s = String(text == null ? "" : text);
+    var s = probeText(text); // 归一化+去空白的探针，仅用于规则匹配
     var kind = opts.sourceKind || "user";
-    var trust = typeof opts.sourceTrust === "number" ? opts.sourceTrust : (TRUST[kind] != null ? TRUST[kind] : 1);
+    // 未知来源一律降级为 unknown，不能当作最高可信来源放行
+    var trust = typeof opts.sourceTrust === "number" ? opts.sourceTrust : (TRUST[kind] != null ? TRUST[kind] : TRUST.unknown);
     var threats = [];
 
     HIGH_RULES.forEach(function (r) {

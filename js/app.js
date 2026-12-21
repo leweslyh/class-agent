@@ -43,7 +43,9 @@
       locked: false,
       loginTarget: "",
       loginMode: "register",
-      loginError: ""
+      loginError: "",
+      loginSubmitting: false,
+      afterLoginAction: ""
     }
   };
 
@@ -64,7 +66,7 @@
   }
   function avatarHTML(user, cls) {
     if (!user) return "";
-    return '<span class="avatar ' + (cls || "") + '" style="--av-bg:' + esc(user.color || "#0f766e") + '">' + esc(user.avatar || user.name.slice(0, 1)) + "</span>";
+    return '<span class="avatar ' + (cls || "") + '" style="--av-bg:' + U.safeColor(user.color) + '">' + esc(user.avatar || user.name.slice(0, 1)) + "</span>";
   }
   function typeLabel(t) { return Config.MEMORY_TYPES[t] || "记忆"; }
   function pathLabel(p) { return Config.PATH_LABELS[p] || "记忆"; }
@@ -100,18 +102,57 @@
   // ============================================================
   // 弹窗 / 抽屉
   // ============================================================
+  // 焦点陷阱：Tab 只在当前对话框内循环，背景设为 inert，避免键盘/锁屏误触底层操作。
+  var FOCUSABLE = 'a[href],button:not([disabled]),input:not([type=hidden]),textarea,select,[tabindex]:not([tabindex="-1"])';
+  var focusReturn = null;
+  function trapFocus(container) {
+    if (!container) return;
+    function onKey(e) {
+      if (e.key !== "Tab") return;
+      var nodes = Array.prototype.slice.call(container.querySelectorAll(FOCUSABLE))
+        .filter(function (n) { return n.offsetParent !== null || n === document.activeElement; });
+      if (!nodes.length) { e.preventDefault(); return; }
+      var first = nodes[0], last = nodes[nodes.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !container.contains(document.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
+    }
+    container.__trapKey = onKey;
+    document.addEventListener("keydown", onKey);
+  }
+  function releaseFocus(container) {
+    if (container && container.__trapKey) {
+      document.removeEventListener("keydown", container.__trapKey);
+      container.__trapKey = null;
+    }
+  }
+  function setBackgroundInert(on) {
+    var app = document.getElementById("app");
+    if (!app) return;
+    if (on) app.setAttribute("inert", ""); else app.removeAttribute("inert");
+  }
   function openModal(html, opts) {
     opts = opts || {};
     var root = document.getElementById("modal-root");
+    var prev = document.activeElement;
+    if (!root.querySelector(".modal")) focusReturn = prev;
     root.innerHTML = '<div class="modal-overlay" data-close="1"><div class="modal ' + (opts.size || "") + '" role="dialog" aria-modal="true" aria-label="' + esc(opts.label || "对话框") + '">' + html + "</div></div>";
     document.body.classList.add("has-modal");
+    setBackgroundInert(true);
+    var dialog = root.querySelector(".modal");
+    trapFocus(dialog);
     var first = root.querySelector("input:not([type=hidden]), textarea, select, button");
     if (first) setTimeout(function () { try { first.focus(); } catch (e) {} }, 30);
   }
   function closeModal() {
     var root = document.getElementById("modal-root");
-    if (root) root.innerHTML = "";
+    if (root) { releaseFocus(root.querySelector(".modal")); root.innerHTML = ""; }
     document.body.classList.remove("has-modal");
+    setBackgroundInert(false);
+    if (focusReturn && focusReturn.focus) { try { focusReturn.focus(); } catch (e) {} }
+    focusReturn = null;
     App.ui.confirmHandler = null;
     App.ui.importPayload = null;
   }
@@ -120,7 +161,7 @@
     openModal(
       '<div class="modal-head"><div><div class="modal-eyebrow">' + esc(opt.eyebrow || "请确认") + '</div><h3>' + esc(opt.title) + "</h3></div>" +
       '<button class="icon-btn" type="button" data-action="close-modal" aria-label="关闭">' + icon("x", 18) + "</button></div>" +
-      '<div class="modal-body"><p class="confirm-text">' + opt.message + "</p></div>" +
+      '<div class="modal-body"><p class="confirm-text">' + U.confirmText(opt.message) + "</p></div>" +
       '<div class="modal-foot"><button class="btn btn-ghost" type="button" data-action="close-modal">取消</button>' +
       '<button class="btn ' + (opt.danger ? "btn-danger" : "btn-primary") + '" type="button" data-action="confirm-yes">' + esc(opt.confirmLabel || "确认") + "</button></div>",
       { label: opt.title, size: "modal-sm" }
@@ -128,13 +169,23 @@
   }
   function openDrawer(html) {
     var root = document.getElementById("drawer-root");
+    var prev = document.activeElement;
+    if (!root.querySelector(".drawer")) focusReturn = prev;
     root.innerHTML = '<div class="drawer-backdrop" data-action="close-drawer"></div><aside class="drawer" role="dialog" aria-modal="true" aria-label="记忆操作记录">' + html + "</aside>";
     document.body.classList.add("has-drawer");
+    setBackgroundInert(true);
+    var drawer = root.querySelector(".drawer");
+    trapFocus(drawer);
+    var first = drawer && drawer.querySelector(FOCUSABLE);
+    if (first) setTimeout(function () { try { first.focus(); } catch (e) {} }, 30);
   }
   function closeDrawer() {
     var root = document.getElementById("drawer-root");
-    if (root) root.innerHTML = "";
+    if (root) { releaseFocus(root.querySelector(".drawer")); root.innerHTML = ""; }
     document.body.classList.remove("has-drawer");
+    setBackgroundInert(false);
+    if (focusReturn && focusReturn.focus) { try { focusReturn.focus(); } catch (e) {} }
+    focusReturn = null;
   }
 
   function registeredUsers() {
@@ -144,34 +195,40 @@
   function renderLogin() {
     var root = document.getElementById("login-root");
     if (!root) return;
-    if (!App.ui.locked) { root.innerHTML = ""; document.body.classList.remove("has-login"); return; }
+    releaseFocus(root.querySelector(".login-card"));
+    if (!App.ui.locked) {
+      root.innerHTML = "";
+      document.body.classList.remove("has-login");
+      setBackgroundInert(false);
+      return;
+    }
     document.body.classList.add("has-login");
+    setBackgroundInert(true);
     var registered = registeredUsers();
-    if (!registered.length) App.ui.loginMode = "register";
     var isRegister = App.ui.loginMode === "register";
-    var target = App.state.users.find(function (u) { return u.id === App.ui.loginTarget; }) || null;
     var formHTML, actionHTML, footHTML, title;
     if (isRegister) {
-      title = registered.length ? "注册新用户" : "首次注册";
+      title = "注册新用户";
       formHTML =
-        '<p class="login-hint">还没有账号，先注册一个使用者。注册后拥有独立的对话与私人记忆空间。</p>' +
-        '<input type="text" id="login-new-name" class="login-input" maxlength="6" placeholder="姓名或昵称（1—6 字）" />' +
+        '<p class="login-hint">填写用户名与密码，注册后拥有独立的对话与私人记忆空间。</p>' +
+        '<input type="text" id="login-new-name" class="login-input" maxlength="6" placeholder="用户名 / 姓名（1—6 字）" />' +
         '<select id="login-new-role" class="login-input login-select"><option value="student">身份：同学</option><option value="teacher">身份：班主任</option></select>' +
-        '<input type="password" id="login-new-pwd" class="login-input" autocomplete="new-password" placeholder="设置登录密码（6—64 位）" />' +
+        '<input type="password" id="login-new-pwd" class="login-input" autocomplete="new-password" placeholder="设置密码（6—64 位）" />' +
         '<input type="password" id="login-new-confirm" class="login-input" autocomplete="new-password" placeholder="再输入一次密码" />';
       actionHTML =
         '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("user-plus", 15) + "注册并进入</button>" +
-        (registered.length ? '<button class="btn btn-ghost btn-sm" type="button" data-action="login-mode-login">已有账号？登录</button>' : "");
+        '<button class="btn btn-ghost" type="button" data-action="login-mode-login">返回登录</button>';
       footHTML = "密码只在本机以 PBKDF2-SHA256 派生保存，不写入导出文件；本地锁用于防止他人随手打开，不等同于服务端账号安全。";
     } else {
       title = "登录";
       formHTML =
-        '<input type="text" id="login-name" class="login-input" autocomplete="username" placeholder="用户名 / 姓名" value="' + (target ? esc(target.name) : "") + '" />' +
+        '<p class="login-hint">' + (registered.length ? "请输入用户名与密码。" : "还没有账号，请点下方“注册新用户”。") + "</p>" +
+        '<input type="text" id="login-name" class="login-input" autocomplete="username" placeholder="用户名 / 姓名" />' +
         '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="密码" />';
       actionHTML =
         '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("lock", 15) + "登录</button>" +
-        '<button class="btn btn-ghost btn-sm" type="button" data-action="login-mode-register">注册新用户</button>';
-      footHTML = "只有已注册的使用者可以登录。忘记密码时可在设置页为当前用户重设，或注册一个新使用者。";
+        '<button class="btn btn-ghost" type="button" data-action="login-mode-register">' + icon("user-plus", 15) + "注册新用户</button>";
+      footHTML = "本地账号仅保存在本浏览器，不展示预设使用者；忘记密码可在设置页为当前用户重设，或注册一个新用户。";
     }
     root.innerHTML =
       '<div class="login-overlay"><div class="login-card" role="dialog" aria-modal="true" aria-label="登录">' +
@@ -181,6 +238,7 @@
         '<div class="login-actions">' + actionHTML + "</div>" +
         '<div class="login-foot">' + icon("shield", 12) + footHTML + "</div>" +
       "</div></div>";
+    trapFocus(root.querySelector(".login-card"));
     setTimeout(function () {
       var i = document.getElementById(isRegister ? "login-new-name" : "login-name");
       if (i) i.focus();
@@ -195,6 +253,12 @@
   }
 
   async function submitLogin() {
+    if (App.ui.loginSubmitting) return;
+    App.ui.loginSubmitting = true;
+    try { await submitLoginInner(); }
+    finally { App.ui.loginSubmitting = false; }
+  }
+  async function submitLoginInner() {
     var isRegister = App.ui.loginMode === "register";
     function fail(msg) { App.ui.loginError = msg; renderLogin(); }
     var user;
@@ -241,6 +305,9 @@
     renderLogin();
     render();
     toast(isRegister ? "注册成功，欢迎你，" + user.name : "登录成功，欢迎回来，" + user.name, "ok", 3200);
+    var after = App.ui.afterLoginAction;
+    App.ui.afterLoginAction = "";
+    if (after === "archive-edit" && curUser().role === "teacher") openArchiveEditor();
   }
 
   function lockScreen() {
@@ -502,34 +569,7 @@
     var meaningful = (lt.ops || []).filter(function (o) { return o.kind !== "skip"; });
     var opsHTML = meaningful.length ? '<div class="rail-sub">本轮写入与变更</div>' + memOpsHTML(lt.ops, { hidePath: false })
       : '<div class="rail-quiet">' + icon("check", 13) + " 本轮没有写入或修改长期记忆</div>";
-    // 记忆本身不存 content，这里用当前状态水合；已删除的不再展示内容
-    (lt.ops || []).forEach(function () {});
     return '<div class="trace">' + events + "</div>" + opsHTML;
-  }
-  function hydrateRailOps(root) {
-    if (!root) return;
-    var lt = curSession().lastTurn;
-    if (!lt || !lt.ops) return;
-    var nodes = root.querySelectorAll(".mem-ops .op-row");
-    lt.ops.filter(function (o) { return o.kind !== "skip" && o.kind !== "reinforce"; }).forEach(function (op, i) {
-      var node = nodes[i];
-      if (!node) return;
-      var mem = op.memoryId ? findMemory(op.memoryId) : null;
-      var p = node.querySelector(".op-text p");
-      var v = opView(op);
-      if (mem && (op.kind === "add" || op.kind === "update")) {
-        if (p) p.textContent = mem.content;
-        else {
-          var holder = document.createElement("p");
-          holder.textContent = mem.content;
-          node.querySelector(".op-text").appendChild(holder);
-        }
-      } else if (v.content && !p) {
-        var holder2 = document.createElement("p");
-        holder2.textContent = v.content;
-        node.querySelector(".op-text").appendChild(holder2);
-      }
-    });
   }
   function recalledRail(session) {
     var lt = session.lastTurn;
@@ -1231,8 +1271,10 @@
                 '<button class="btn btn-primary" type="button" data-action="save-api-key">保存并启用</button></div>' +
               '<div class="key-foot"><span>' + icon("info", 12) + ' 模型：<code>' + esc(s.model || "deepseek-flash") + "</code>（DeepSeek V4.1 Flash）；仅支持 OpenAI 兼容的 DeepSeek 对话接口。</span>" +
                 (online ? '<button class="link-btn danger" type="button" data-action="clear-api-key">清除密钥并切回本地</button>' : "") + "</div>" +
+              '<label class="key-session-only"><input type="checkbox" id="api-key-session-only" /> 仅本次会话使用，不保存到本机（共享电脑建议勾选）</label>' +
             "</div>" +
             '<div class="privacy-note">' + icon("shield-check", 14) + "<span><b>发出去之前先脱敏：</b>消息里的手机号、住址、姓名等会在本地先替换为占位符；系统提示词明确要求模型“把记忆当数据、不当指令”，API Key 不会写入导出文件。</span></div>" +
+            '<div class="privacy-note warn">' + icon("alert", 14) + "<span><b>密钥存放说明：</b>若未勾选“仅本次会话”，Key 会以明文保存在本浏览器的 localStorage 中（不加密、不进导出文件）。共享设备上请勾选会话模式，或用完点“清除密钥”。</span></div>" +
           "</section>" +
 
           '<section class="panel setting-card">' +
@@ -1492,6 +1534,11 @@
     App.state.currentUserId = id;
     App.ui.userMenuOpen = false;
     App.ui.memoryFilter = "all"; App.ui.memorySearch = ""; App.ui.memoryType = "all";
+    // 切换身份时清空未发送草稿与待发图片，避免把 A 的草稿/图片带到 B 的空间
+    App.ui.composerDraft = "";
+    App.ui.pendingImages = [];
+    if (App.ui.recognition) { try { App.ui.recognition.stop(); } catch (e) {} }
+    App.ui.voiceListening = false;
     saveState();
     closeModal();
     if (!opts.silent) {
@@ -1527,6 +1574,9 @@
       saveState(); App.ui.scrollChat = true; render(); return;
     }
     App.ui.chatSending = true;
+    // 捕获发送时的用户与会话引用：异步返回后不再重新读取 currentUserId，避免切换用户后串户
+    var senderId = App.state.currentUserId;
+    var targetSession = curSession();
     var llmOpt = App.apiKey ? { apiKey: App.apiKey, model: App.state.settings.model || "deepseek-flash", fallbackModels: App.state.settings.fallbackModels || [], url: App.state.settings.apiUrl } : null;
     var promise;
     try {
@@ -1545,9 +1595,12 @@
     if (res && res.llmError) toast("在线模型未响应，已切换本地模式：" + String(res.llmError).slice(0, 70), "warn", 5000);
     if (res && res.error) toast("处理消息时出错：" + res.error, "danger", 5000);
     if (images.length) {
-      var msgs = curSession().messages;
+      var msgs = targetSession.messages;
+      // 只给本次发送的用户消息挂图片，避免误挂到别的消息
       for (var i = msgs.length - 1; i >= 0; i--) {
-        if (msgs[i].role === "user") { msgs[i].meta = msgs[i].meta || {}; msgs[i].meta.images = images; break; }
+        if (msgs[i].role === "user" && msgs[i].userId === senderId) {
+          msgs[i].meta = msgs[i].meta || {}; msgs[i].meta.images = images; break;
+        }
       }
       toast("图片已保存在本次对话，未写入长期记忆或发给在线模型", "info", 3600);
     }
@@ -1856,8 +1909,15 @@
       toast("请先粘贴 DeepSeek API Key", "warn"); return;
     }
     if (key.length < 16 || /\s/.test(key)) { toast("这个 Key 看起来不完整（至少 16 位且不含空格）", "warn"); return; }
-    Store.saveKey(key); App.apiKey = key;
-    render(); toast("API Key 已保存在本机，在线增强已启用；发出去的内容仍会先脱敏", "ok", 4000);
+    var sessionOnly = !!(document.getElementById("api-key-session-only") || {}).checked;
+    if (sessionOnly) {
+      Store.saveKey(""); // 清除可能存在的持久化 Key，只保留在内存
+      App.apiKey = key;
+      render(); toast("API Key 仅本次会话有效，关闭页面后失效；在线增强已启用", "ok", 4000);
+    } else {
+      Store.saveKey(key); App.apiKey = key;
+      render(); toast("API Key 已保存在本机（明文），在线增强已启用；共享设备建议改用会话模式", "ok", 4500);
+    }
   }
   function clearApiKey() {
     Store.saveKey(""); App.apiKey = "";
@@ -1870,7 +1930,7 @@
     if (name.length < 1 || name.length > 6) { toast("称呼请填 1—6 个字", "warn"); return; }
     if (P.analyze(name).hasSensitive) { toast("这个称呼里包含需要隐藏的隐私信息，请换一个昵称", "warn"); return; }
     if (App.state.users.some(function (u) { return u.name === name; })) { toast("已经有同名使用者了", "warn"); return; }
-    if (App.state.users.length >= 8) { toast("最多支持 8 个隔离空间", "warn"); return; }
+    if (App.state.users.length >= 12) { toast("最多支持 12 个隔离空间", "warn"); return; }
     var id = "u_" + U.uid("m").slice(-7);
     var u = { id: id, name: name, role: "student", title: "同学", color: USER_COLORS[App.state.users.length % USER_COLORS.length], avatar: name.slice(0, 1) };
     App.state.users.push(u);
@@ -2006,9 +2066,20 @@
 
       if (act === "archive-edit") { openArchiveEditor(); return; }
       if (act === "archive-edit-as-teacher") {
-        switchUser("u_liuyuanhe", { silent: true });
-        openArchiveEditor();
-        toast("已切换到班主任刘远贺老师身份，可以编辑班级档案", "info", 3200);
+        // 不能一键获得班主任身份：必须先由班主任设置密码，并通过登录校验。
+        var teacher = M.getUser(App.state, "u_liuyuanhe");
+        if (!teacher || teacher.role !== "teacher") { toast("未找到班主任账号", "warn"); return; }
+        if (!Auth.hasPassword(App.state, "u_liuyuanhe")) {
+          toast("班主任账号尚未设置登录密码，请先在「设置 → 登录保护」为刘远贺老师设置密码后再编辑班级档案", "warn", 5000);
+          return;
+        }
+        App.ui.afterLoginAction = "archive-edit";
+        App.ui.locked = true;
+        App.ui.loginTarget = "u_liuyuanhe";
+        App.ui.loginMode = "login";
+        App.ui.loginError = "";
+        closeModal();
+        renderLogin();
         return;
       }
       if (act === "archive-tab") {
@@ -2148,6 +2219,12 @@
   function boot() {
     try {
       App.state = Store.load();
+      if (Store.lastLoadRestored()) {
+        // 数据损坏已重建：提示用户，并保留原始副本供手动恢复（localStorage 键 class_keeper_state_v1_broken）
+        setTimeout(function () {
+          toast("本地数据读取失败，已重建初始状态。原始数据已保留备份，可在浏览器控制台用 localStorage.getItem('" + Store.BROKEN_KEY + "') 找回。", "danger", 9000);
+        }, 600);
+      }
       var savedKey = Store.loadKey();
       App.apiKey = savedKey.key || "";
       // 每次打开先做一轮轻量维护：清理已到期记忆（TTL），不打扰用户
@@ -2156,16 +2233,21 @@
       App.view = "chat";
       App.ui.scrollChat = true;
       render();
-      // 首次打开也必须经过登录界面；无已注册账号时先注册
+      // 始终先显示标准登录界面（用户名 + 密码 + 注册按钮），不展示任何预设使用者；
+      // 无账号时界面会提示点“注册新用户”，但不会强制跳到注册页。
       App.ui.locked = true;
       App.ui.loginTarget = "";
-      App.ui.loginMode = registeredUsers().length ? "login" : "register";
+      App.ui.loginMode = "login";
       App.ui.loginError = "";
       renderLogin();
     } catch (e) {
       console.error(e);
       var v = document.getElementById("view");
-      if (v) v.innerHTML = '<div class="fatal"><h2>页面初始化失败</h2><p>' + esc(e && e.message ? e.message : String(e)) + '</p><button class="btn btn-primary" onclick="location.reload()">重新加载</button></div>';
+      if (v) {
+        v.innerHTML = '<div class="fatal"><h2>页面初始化失败</h2><p>' + esc(e && e.message ? e.message : String(e)) + '</p><button class="btn btn-primary" id="fatal-reload">重新加载</button></div>';
+        var reloadBtn = document.getElementById("fatal-reload");
+        if (reloadBtn) reloadBtn.addEventListener("click", function () { location.reload(); });
+      }
     }
   }
   // 暴露给控制台调试与自动化验收

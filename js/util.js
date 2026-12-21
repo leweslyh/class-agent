@@ -15,6 +15,22 @@
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
+  /* 确认框正文防御：剥离 script/style/iframe、on* 事件属性与 javascript: 协议。
+   * 调用方对动态数据做的是 esc()，这里再兜底，防止未来调用方漏转义引入 XSS。 */
+  function confirmText(s) {
+    return String(s == null ? "" : s)
+      // 先移除完整成对的危险块，再移除可能残留的孤立开始/结束标签
+      .replace(/<\s*(script|style|iframe)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+      .replace(/<\s*\/?\s*(script|style|iframe)\b[^>]*>/gi, "")
+      .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/javascript\s*:/gi, "");
+  }
+
+  /* CSS 颜色白名单：只接受 #RRGGBB，避免把用户输入拼进 style 造成 CSS 注入 */
+  function safeColor(color, fallback) {
+    return typeof color === "string" && /^#[0-9a-fA-F]{6}$/.test(color) ? color : (fallback || "#0f766e");
+  }
+
   var idSeq = 0;
   function uid(prefix) {
     idSeq += 1;
@@ -104,8 +120,19 @@
     return "还有 " + days + " 天到期";
   }
 
+  /* 归一化用于安全/隐私检测的文本：剔除零宽/不可见字符，并把全角数字折叠为半角。
+   * 目的：堵住“138\u200B12345678”“全角数字 １３８…”等变形绕过。
+   * 只折叠数字、不动全角标点，是为了不破坏正常中文文本的原样回显（脱敏输出 fidelity）。 */
+  function normalizeForMatch(s) {
+    var str = String(s == null ? "" : s)
+      .replace(/[\u200B-\u200F\u2060\uFEFF\u00AD\u202A-\u202E]/g, ""); // 零宽/BOM/软连字符/方向控制符
+    return str.replace(/[\uFF10-\uFF19]/g, function (ch) {
+      return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
+    });
+  }
+
   function normalizeText(s) {
-    return String(s == null ? "" : s)
+    return normalizeForMatch(s)
       .replace(/[\s\u3000]+/g, "")
       .replace(/[，。！？、；：,.!?;:"'“”‘’（）()【】\[\]《》<>]/g, "")
       .toLowerCase();
@@ -171,11 +198,11 @@
   }
 
   return {
-    DAY: DAY, esc: esc, uid: uid, clone: clone, pad2: pad2,
+    DAY: DAY, esc: esc, confirmText: confirmText, safeColor: safeColor, uid: uid, clone: clone, pad2: pad2,
     startOfDay: startOfDay, endOfDay: endOfDay, addDays: addDays, daysBetween: daysBetween,
     weekdayIndex: weekdayIndex, weekdayCN: weekdayCN, weekdayCNFromIndex: weekdayCNFromIndex,
     fmtDate: fmtDate, fmtDateTime: fmtDateTime, fmtClock: fmtClock, fmtRelative: fmtRelative, fmtCountdown: fmtCountdown,
-    normalizeText: normalizeText, normalizeContent: normalizeContent,
+    normalizeText: normalizeText, normalizeContent: normalizeContent, normalizeForMatch: normalizeForMatch,
     tokenize: tokenize, overlapScore: overlapScore, hash: hash,
     parseJsonSafe: parseJsonSafe, escapeRegExp: escapeRegExp, padList: padList
   };

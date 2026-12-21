@@ -31,7 +31,12 @@ if not defined PORT set "PORT=8765"
 
 echo 正在启动本地服务：http://127.0.0.1:!PORT!/
 echo 请保持弹出的“班级小管家本地服务”窗口开启；关闭该窗口即停止服务。
-start "" /min cmd /k !PY! -m http.server !PORT! --bind 127.0.0.1
+rem 使用 serve.py（禁用缓存），确保每次打开都加载最新代码，而非浏览器旧缓存
+if exist "%~dp0serve.py" (
+  start "" /min cmd /k !PY! "%~dp0serve.py" !PORT!
+) else (
+  start "" /min cmd /k !PY! -m http.server !PORT! --bind 127.0.0.1
+)
 
 rem 等服务器真正监听后再打开浏览器，最多等待约 12 秒
 set /a TRY=0

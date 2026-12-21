@@ -6,10 +6,13 @@
  *   3. 所有写入（对话、记忆、班级档案）都必须先过这一层。
  * ============================================================ */
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else { root.CK = root.CK || {}; root.CK.Privacy = factory(); }
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./util.js"));
+  else { root.CK = root.CK || {}; root.CK.Privacy = factory(root.CK.Util); }
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Util) {
   "use strict";
+
+  // 检测前统一归一化：折叠全角、剔除零宽/不可见字符，堵住变形绕过。
+  var normalize = (Util && Util.normalizeForMatch) || function (s) { return String(s == null ? "" : s); };
 
   var SURNAMES = "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤谷季宗柳";
   var NICK_OK = ["小智", "小慧", "小宇", "小轩", "小涵", "小泽", "小琪", "小阳", "小文", "小雅"];
@@ -55,25 +58,25 @@
     {
       type: "id_card", token: PH.idCard,
       apply: function (s, hit) {
-        return s.replace(/(?<![\dA-Za-z])\d{17}[\dXx](?![\dA-Za-z])/g, function () { hit(); return PH.idCard; });
+        return s.replace(/(^|[^\dA-Za-z])(\d{17}[\dXx])(?![\dA-Za-z])/g, function (m, pre) { hit(); return pre + PH.idCard; });
       }
     },
     {
       type: "bank_card", token: PH.bankCard,
       apply: function (s, hit) {
-        return s.replace(/(?<!\d)\d{16,19}(?!\d)/g, function () { hit(); return PH.bankCard; });
+        return s.replace(/(^|[^\d])(\d{16,19})(?!\d)/g, function (m, pre) { hit(); return pre + PH.bankCard; });
       }
     },
     {
       type: "phone", token: PH.phone,
       apply: function (s, hit) {
-        return s.replace(/(?<!\d)1[3-9]\d{9}(?!\d)/g, function () { hit(); return PH.phone; });
+        return s.replace(/(^|[^\d])(1[3-9]\d{9})(?!\d)/g, function (m, pre) { hit(); return pre + PH.phone; });
       }
     },
     {
       type: "landline", token: PH.landline,
       apply: function (s, hit) {
-        return s.replace(/(?<!\d)0\d{2,3}[-\s]?\d{7,8}(?!\d)/g, function () { hit(); return PH.landline; });
+        return s.replace(/(^|[^\d])(0\d{2,3}[-\s]?\d{7,8})(?!\d)/g, function (m, pre) { hit(); return pre + PH.landline; });
       }
     },
     {
@@ -149,7 +152,8 @@
    * @returns {{sanitized:string, findings:Array, hasSensitive:boolean, count:number, summary:string}}
    */
   function analyze(text) {
-    var src = String(text == null ? "" : text);
+    // 先归一化再匹配：全角数字折叠为半角、零宽字符剔除，避免变形绕过 PII 规则。
+    var src = normalize(text);
     var cur = src;
     var findings = [];
     var total = 0;
@@ -218,9 +222,14 @@
   /* 扫描任意对象里的全部字符串（用于班级档案保存前检查） */
   function scanObject(obj) {
     var all = [];
+    var seen = new WeakSet();
     (function walk(v) {
       if (v == null) return;
       if (typeof v === "string") { all.push(v); return; }
+      if (typeof v === "object") {
+        if (seen.has(v)) return;
+        seen.add(v);
+      }
       if (Array.isArray(v)) { v.forEach(walk); return; }
       if (typeof v === "object") { Object.keys(v).forEach(function (k) { walk(v[k]); }); }
     })(obj);

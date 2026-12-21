@@ -73,11 +73,22 @@
     if (session.messages.length > 80) session.messages = session.messages.slice(-80);
   }
 
+  // 每用户串行队列：避免并发消息导致 assistant 回复与用户消息错序、lastTurn 被覆盖。
+  var queues = {};
+  function handleMessage(opts) {
+    opts = opts || {};
+    var qUserId = (opts.userId || (opts.state && opts.state.currentUserId)) || "default";
+    var prev = queues[qUserId] || Promise.resolve();
+    var next = prev.catch(function () { return null; }).then(function () { return handleMessageImpl(opts); });
+    queues[qUserId] = next.catch(function () { return null; });
+    return next;
+  }
+
   /**
-   * 处理一条用户消息。
+   * 处理一条用户消息（内部实现，由 handleMessage 串行调度）。
    * @param {{state:object, userId?:string, rawText:string, now?:number, llm?:{apiKey:string,model?:string,fallbackModels?:string[],url?:string,chat?:Function}}} opts
    */
-  function handleMessage(opts) {
+  function handleMessageImpl(opts) {
     opts = opts || {};
     var state = opts.state;
     var userId = opts.userId || state.currentUserId;
@@ -142,9 +153,14 @@
     var reply = "";
     var recallTouched = false;
     var changedIds = [];
+    var llmError = null;
 
-    // 4) 显式指令路径：同步变更，失败/无匹配也算已处理
-    explicitResult = Memory.handleExplicit(state, rawText, { now: now, userId: userId, sessionId: sessionId });
+    // 4) 显式指令路径：同步变更。传 safeText（已脱敏）并注入已算好的闸门结果，
+    //    避免未脱敏原文通过更正目标等字段落盘。原文只在上文短暂存在。
+    explicitResult = Memory.handleExplicit(state, safeText, {
+      now: now, userId: userId, sessionId: sessionId,
+      safeText: safeText, privacy: privacy, security: security
+    });
     if (explicitResult && explicitResult.handled) {
       userMsg.meta.explicit = true;
       userMsg.meta.consolidated = true;
@@ -165,7 +181,7 @@
       }
     } else {
       // 5) 自动整理路径：后台抽取候选 → 闸门 → 新增/更新/待确认
-      autoResult = Memory.autoOrganize(state, rawText, { now: now, userId: userId, sessionId: sessionId, privacy: privacy, security: security });
+      autoResult = Memory.autoOrganize(state, safeText, { now: now, userId: userId, sessionId: sessionId, privacy: privacy, security: security });
       ops = autoResult.ops || [];
       trace = mergeTrace(privacy, security, autoResult.events || []);
       var autoProcessed = !autoResult.blocked && !(state.settings && state.settings.autoExtract === false);
@@ -203,7 +219,7 @@
         !(security.decision === "confirm" && autoResult.blocked);
       var offlineReply = function () {
         return Responder.compose({
-          text: rawText, state: state, userId: userId, now: now,
+          text: safeText, state: state, userId: userId, now: now,
           explicitResult: null, autoResult: autoResult, privacy: privacy, security: security,
           retrieved: retrieved, extraMemories: extraMemories
         });
@@ -216,6 +232,7 @@
           return chatFn({
             apiKey: opts.llm.apiKey, model: opts.llm.model || "deepseek-flash",
             fallbackModels: opts.llm.fallbackModels || [], url: opts.llm.url,
+            timeoutMs: opts.llm.timeoutMs,
             messages: chatMessages, temperature: 0.4, maxTokens: 700
           });
         }).catch(function (e) { return { ok: false, error: e && e.message ? e.message : String(e) }; }).then(function (res) {
@@ -230,7 +247,7 @@
             mode = "offline";
             intent = off.intent;
             ops = autoResult.ops || [];
-            opts._llmError = (res && res.error) || "在线模型没有返回内容";
+            llmError = (res && res.error) || "在线模型没有返回内容";
           }
           return finalize(reply, mode, intent);
         });
@@ -247,6 +264,16 @@
     return Promise.resolve(finalize(reply, mode, intent));
 
     function finalize(finalReply, finalMode, finalIntent) {
+      // 最后一道脱敏闸门：仅对在线模型（不可信来源）的回复做兜底脱敏。
+      // 本地引擎生成的回复刻意会解释“密码/住址这类信息”，不应被再次误判。
+      if (finalMode === "llm") {
+        var replyCheck = Privacy.analyze(finalReply);
+        if (replyCheck.hasSensitive) {
+          finalReply = replyCheck.sanitized;
+          finalMode = "offline";
+          llmError = llmError || "回复含敏感信息，已自动脱敏";
+        }
+      }
       var safeOps = compactOps(ops);
       var recalledCompact = compactRecalled(retrieved);
       var changed = changedIds.filter(function (id, i) { return changedIds.indexOf(id) === i; });
@@ -266,7 +293,7 @@
       return {
         reply: finalReply, memOps: ops, events: trace, recalled: recalledCompact, mode: finalMode,
         privacy: privacy, security: security, intent: finalIntent, path: (explicitResult && explicitResult.handled) ? "explicit" : "auto",
-        llmError: opts._llmError || null
+        llmError: llmError
       };
     }
   }

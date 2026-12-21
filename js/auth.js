@@ -17,8 +17,12 @@
     for (var i = 0; i < bytes.length; i++) out += ("0" + bytes[i].toString(16)).slice(-2);
     return out;
   }
+  function validSalt(hex) {
+    return typeof hex === "string" && /^[0-9a-fA-F]{32}$/.test(hex);
+  }
   function hexToBytes(hex) {
-    var out = new Uint8Array(hex.length / 2);
+    if (!validSalt(hex)) throw new Error("密码盐格式无效");
+    var out = new Uint8Array(16);
     for (var i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
     return out;
   }
@@ -31,15 +35,19 @@
     }
     throw new Error("当前环境不支持安全随机数");
   }
-  function derive(password, saltHex) {
+  function derive(password, saltHex, iterations) {
+    if (!validSalt(saltHex)) return Promise.reject(new Error("密码盐格式无效"));
+    var iters = iterations || ITERATIONS;
     if (nodeCrypto && nodeCrypto.pbkdf2Sync) {
-      return Promise.resolve(nodeCrypto.pbkdf2Sync(password, saltHex, ITERATIONS, KEY_BITS / 8, "sha256").toString("hex"));
+      // 统一按字节解释 salt，与浏览器 hexToBytes 路径一致
+      var saltBytes = Buffer.from(saltHex, "hex");
+      return Promise.resolve(nodeCrypto.pbkdf2Sync(password, saltBytes, iters, KEY_BITS / 8, "sha256").toString("hex"));
     }
     if (typeof crypto !== "undefined" && crypto.subtle) {
       var encoder = new TextEncoder();
       return crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"])
         .then(function (key) {
-          return crypto.subtle.deriveBits({ name: "PBKDF2", salt: hexToBytes(saltHex), iterations: ITERATIONS, hash: "SHA-256" }, key, KEY_BITS);
+          return crypto.subtle.deriveBits({ name: "PBKDF2", salt: hexToBytes(saltHex), iterations: iters, hash: "SHA-256" }, key, KEY_BITS);
         })
         .then(function (bits) { return bytesToHex(new Uint8Array(bits)); });
     }
@@ -72,8 +80,13 @@
   async function verifyPassword(state, userId, password) {
     var rec = state && state.credentials && state.credentials[userId];
     if (!rec) return false;
-    var hash = await derive(String(password == null ? "" : password), rec.salt);
-    return same(hash, rec.hash);
+    // 兼容旧记录（未记录 iterations）；限定合理范围，防止被导入的畸形值造成超大计算
+    var iters = (typeof rec.iterations === "number" && rec.iterations >= 10000 && rec.iterations <= 1000000)
+      ? rec.iterations : ITERATIONS;
+    try {
+      var hash = await derive(String(password == null ? "" : password), rec.salt, iters);
+      return same(hash, rec.hash);
+    } catch (e) { return false; }
   }
 
   function hasPassword(state, userId) {

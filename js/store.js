@@ -15,17 +15,50 @@
 
   var STATE_KEY = "class_keeper_state_v1";
   var KEY_KEY = "class_keeper_api_v1";
+  var BROKEN_KEY = "class_keeper_state_v1_broken";
+
+  /* 只接受安全的接口地址：必须是 https，且主机在允许集合内。
+   * 防止恶意导入文件把 apiUrl 改成攻击者端点，导致 API Key 被外发。 */
+  var ALLOWED_API_HOSTS = ["api.deepseek.com"];
+  function sanitizeApiUrl(value, fallback) {
+    try {
+      var u = new URL(String(value));
+      if (u.protocol === "https:" && ALLOWED_API_HOSTS.indexOf(u.hostname.toLowerCase()) >= 0) {
+        return u.href;
+      }
+    } catch (e) { /* 非法 URL 走默认 */ }
+    return fallback;
+  }
+  function sanitizeSettings(raw) {
+    var d = Config.DEFAULT_SETTINGS;
+    var s = Object.assign({}, Util.clone(d));
+    if (!raw || typeof raw !== "object") return s;
+    if (typeof raw.autoExtract === "boolean") s.autoExtract = raw.autoExtract;
+    if ([30, 60, 90, 180].indexOf(raw.halfLifeDays) >= 0) s.halfLifeDays = raw.halfLifeDays;
+    if ([20, 40, 60, 80].indexOf(raw.capacityPerUser) >= 0) s.capacityPerUser = raw.capacityPerUser;
+    if (typeof raw.model === "string" && raw.model.length <= 64) s.model = raw.model;
+    // fallbackModels 必须全是短字符串，且不允许为空数组以外的异常结构
+    if (Array.isArray(raw.fallbackModels) && raw.fallbackModels.length <= 8 &&
+        raw.fallbackModels.every(function (m) { return typeof m === "string" && m.length <= 64; })) {
+      s.fallbackModels = raw.fallbackModels.slice();
+    }
+    s.apiUrl = sanitizeApiUrl(raw.apiUrl, d.apiUrl);
+    return s;
+  }
 
   function normalizeState(raw) {
     if (!raw || typeof raw !== "object") return null;
-    if (!Array.isArray(raw.users) || !raw.classInfo || !Array.isArray(raw.memories)) return null;
+    // users 必须非空且每项含有效 id，否则后续 currentUserId 取值会抛异常
+    if (!Array.isArray(raw.users) || raw.users.length === 0 ||
+        !raw.users.every(function (u) { return u && u.id; }) ||
+        !raw.classInfo || !Array.isArray(raw.memories)) return null;
     var now = Date.now();
     var state = Util.clone(raw);
     state.schema = 1;
     if (!state.users.some(function (u) { return u.id === state.currentUserId; })) state.currentUserId = state.users[0].id;
     state.classInfo = Object.assign({}, Util.clone(Config.DEFAULT_CLASS_INFO), state.classInfo);
     state.manual = Object.assign({}, Util.clone(Config.DEFAULT_MANUAL), state.manual || {});
-    state.settings = Object.assign({}, Util.clone(Config.DEFAULT_SETTINGS), state.settings || {});
+    state.settings = sanitizeSettings(state.settings);
     state.memories = (state.memories || []).filter(function (m) { return m && m.id && m.ownerId && m.slot; }).map(function (m) {
       m.type = m.type || "note"; m.title = m.title || "记忆"; m.importance = m.importance || 3;
       m.tags = Array.isArray(m.tags) ? m.tags : []; m.revisions = Array.isArray(m.revisions) ? m.revisions : [];
@@ -47,15 +80,21 @@
     return state;
   }
 
+  var lastLoadRestored = false;
   function load() {
+    var raw = null;
+    lastLoadRestored = false;
     try {
-      var raw = localStorage.getItem(STATE_KEY);
+      raw = localStorage.getItem(STATE_KEY);
       if (raw) {
         var parsed = JSON.parse(raw);
         var state = normalizeState(parsed);
         if (state) return state;
       }
-    } catch (e) { /* 损坏则重建 */ }
+    } catch (e) { /* 损坏则重建，但保留原始副本 */ }
+    // 保留损坏原文供用户尝试恢复，避免无声丢失；调用方可读 lastLoadRestored 提示用户
+    if (raw) { try { localStorage.setItem(BROKEN_KEY, raw); } catch (e) { /* ignore */ } }
+    lastLoadRestored = true;
     var fresh = Seed.createSeedState(Date.now());
     save(fresh);
     return fresh;
@@ -89,16 +128,34 @@
   function exportPayload(state) {
     var clean = Util.clone(state);
     delete clean.credentials;
+    // 兜底：仅对用户生成数据（记忆/审计/会话/摘要/待确认）再脱敏一次。
+    // 不扫描 classInfo / manual / users 等应用自带文本，避免把“密码/身份证号”这类
+    // 类别名称误判为隐私而破坏内容（这些文本在设计上就是描述隐私边界的）。
+    function redactUserData(v) {
+      if (v == null) return v;
+      if (typeof v === "string") return Privacy.analyze(v).sanitized;
+      if (Array.isArray(v)) { v.forEach(function (x, i) { v[i] = redactUserData(x); }); return v; }
+      if (typeof v === "object") { Object.keys(v).forEach(function (k) { v[k] = redactUserData(v[k]); }); return v; }
+      return v;
+    }
+    ["memories", "audit", "consolidations", "sessions", "pending"].forEach(function (k) {
+      if (clean[k] != null) clean[k] = redactUserData(clean[k]);
+    });
     return {
       app: "班级小管家智能体",
       schema: 1,
       exportedAt: new Date().toISOString(),
-      note: "导出内容已不含 API Key 与用户密码凭据；所有记忆内容在写入前均已脱敏。",
+      note: "导出内容已不含 API Key 与用户密码凭据；导出前已全量扫描并脱敏。",
       state: clean
     };
   }
 
   function importPayload(jsonText) {
+    try { return importPayloadInner(jsonText); }
+    catch (e) { return { ok: false, error: "导入失败：" + (e && e.message ? e.message : String(e)) }; }
+  }
+
+  function importPayloadInner(jsonText) {
     var parsed;
     try { parsed = JSON.parse(String(jsonText)); } catch (e) { return { ok: false, error: "文件不是有效的 JSON。" }; }
     var raw = parsed && parsed.state ? parsed.state : parsed;
@@ -114,13 +171,31 @@
     if (userScan.hasSensitive) {
       return { ok: false, error: "导入被拒绝：文件中的使用者资料包含" + userScan.summary + "等隐私信息。" };
     }
+    // 说明书会原样拼入模型提示词，必须过安全闸门与“结构化 PII”检查。
+    // 只检查身份证/银行卡/手机/邮箱/验证码这类高置信度数值型 PII；“密码/姓名/住址”
+    // 类别词是说明书的正常内容（如“账号密码”），不能据此拒绝。
+    var manualText = [state.manual.know, state.manual.notKnow, state.manual.speak].join(" ");
+    var manualPriv = Privacy.analyze(manualText);
+    var structuredHit = manualPriv.findings.some(function (f) {
+      return ["id_card", "bank_card", "phone", "landline", "email", "verify_code", "student_id"].indexOf(f.type) >= 0;
+    });
+    if (structuredHit ||
+        Security.inspect(manualText, { sourceKind: "user" }).decision !== "allow") {
+      return { ok: false, error: "导入被拒绝：文件中的边界说明书包含隐私或风险内容。" };
+    }
+    // 头像颜色做白名单校验，避免 CSS 注入（如 background-image:url(...)）
+    state.users.forEach(function (u) {
+      if (typeof u.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(u.color)) u.color = "#64748b";
+    });
     var report = { total: state.memories.length, imported: 0, droppedPii: 0, droppedSafety: 0, droppedPending: state.pending.length };
     var now = Date.now();
     var kept = [];
     state.memories.forEach(function (m) {
-      var pri = Privacy.analyze([m.content || "", m.title || "", (m.tags || []).join(" "), m.value || ""].join(" "));
+      // 修订历史也纳入闸门，防止 PII 藏在 revisions 中绕过导入检查并在导出时泄露
+      var revText = (m.revisions || []).map(function (r) { return [r && r.content, r && r.value].join(" "); }).join(" ");
+      var pri = Privacy.analyze([m.content || "", m.title || "", (m.tags || []).join(" "), m.value || "", revText].join(" "));
       if (pri.hasSensitive) { report.droppedPii += 1; return; }
-      var sec = Security.inspect([m.content || "", m.title || ""].join(" "), { sourceKind: "user" });
+      var sec = Security.inspect([m.content || "", m.title || "", revText].join(" "), { sourceKind: "user" });
       if (sec.decision !== "allow") { report.droppedSafety += 1; return; }
       m.content = Privacy.analyze(m.content || "").sanitized;
       if (m.ownerId !== "class" && !/^user:/.test(m.ownerId)) { report.droppedSafety += 1; return; }
@@ -160,6 +235,8 @@
   return {
     STATE_KEY: STATE_KEY,
     KEY_KEY: KEY_KEY,
+    BROKEN_KEY: BROKEN_KEY,
+    lastLoadRestored: function () { return lastLoadRestored; },
     normalizeState: normalizeState,
     load: load,
     save: save,

@@ -25,8 +25,10 @@
     }).join("。");
   }
 
-  function formatClassInfo(info) {
+  function formatClassInfo(info, opts) {
     info = info || {};
+    opts = opts || {};
+    var includeRoster = opts.includeRoster !== false;
     var lines = [];
     lines.push("【基本信息】" + info.school + " " + info.className + "（" + info.shortName + "）；班级口号：" + info.slogan + "；班训：" + info.motto + "；人数：" + info.classSize + "；教室：" + info.classroom + "；建班时间：" + info.established + "。");
     lines.push("【班主任】" + info.teacher + "；办公室：" + info.teacherOffice + "；答疑时间：" + info.teacherOfficeHours + "。");
@@ -35,7 +37,8 @@
     lines.push("【课程表】" + formatScheduleText(info) + "。");
     lines.push("【值日安排】" + (info.duty && info.duty.days || []).map(function (d) { return d.day + "：" + d.students.join("、"); }).join("；") + "。值日规则：" + (info.duty && info.duty.rule || ""));
     lines.push("【班干部与课代表】" + (info.monitors || []).map(function (m) { return m.role + "：" + m.name + "（" + m.duty + "）"; }).join("；") + "。");
-    lines.push("【学生名单】" + (info.students || []).map(function (st) { return st.no + "." + st.name + "（" + st.identity + "）"; }).join("；") + "。");
+    // 学生名单含姓名与学号，属于个人隐私；仅本地展示，默认不进入发往外部模型的知识底座。
+    if (includeRoster) lines.push("【学生名单】" + (info.students || []).map(function (st) { return st.no + "." + st.name + "（" + st.identity + "）"; }).join("；") + "。");
     lines.push("【任课老师】" + (info.teachers || []).map(function (t) { return t.subject + "：" + t.name + "（" + t.note + "）"; }).join("；") + "。");
     lines.push("【班级公约】" + (info.rules || []).map(function (r, i) { return "(" + (i + 1) + ") " + r; }).join(" "));
     lines.push("【班级通知】" + (info.notices || []).map(function (n) { return "[" + n.tag + "] " + n.title + "：" + n.detail; }).join(" "));

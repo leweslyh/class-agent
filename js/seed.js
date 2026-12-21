@@ -9,6 +9,39 @@
 
   var DAY = Util.DAY;
 
+  /* 把通知/活动里的相对日期（“下周三”“本周五”“本月”）解析成具体日期，
+   * 追加到文案末尾，避免演示数据在非预设日期打开时长期失真。
+   * 保留原有相对说法，离线问答与测试依赖这些关键词。 */
+  var WEEK_CN = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7 };
+  function resolveRelativeDate(text, now) {
+    var s = String(text || "");
+    var cur = Util.weekdayIndex(now);
+    var m = s.match(/(下下周|下周|本周|这周)([一二三四五六日])/);
+    if (m) {
+      var target = WEEK_CN[m[2]];
+      var diff;
+      if (m[1] === "下下周") diff = (14 - cur) + target;
+      else if (m[1] === "下周") diff = (7 - cur) + target;
+      else { diff = target - cur; if (diff < 0) diff += 7; }
+      return Util.fmtDate(Util.startOfDay(now) + diff * DAY);
+    }
+    if (/本月/.test(s)) {
+      var d = new Date(now);
+      return d.getFullYear() + "-" + Util.pad2(d.getMonth() + 1) + "-" + Util.pad2(new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate());
+    }
+    return null;
+  }
+  function withConcreteDate(item, now, fields) {
+    var date = resolveRelativeDate([item.title, item.when, item.detail].join(" "), now);
+    if (!date) return item;
+    var out = Object.assign({}, item);
+    var note = "（" + date + "）";
+    fields.forEach(function (f) {
+      if (out[f] && out[f].indexOf(date) < 0) out[f] = out[f] + note;
+    });
+    return out;
+  }
+
   function createSeedState(now) {
     now = now || Date.now();
     var memories = Config.SEED_MEMORIES.map(function (s, i) {
@@ -53,11 +86,16 @@
     var classSeed = memories.filter(function (m) { return m.ownerId === "class"; }).length;
     var allSeed = memories.length;
 
+    // 通知/活动追加具体日期，保留相对说法（离线问答关键词不变）
+    var classInfo = Util.clone(Config.DEFAULT_CLASS_INFO);
+    classInfo.notices = (classInfo.notices || []).map(function (n) { return withConcreteDate(n, now, ["title", "detail"]); });
+    classInfo.events = (classInfo.events || []).map(function (e) { return withConcreteDate(e, now, ["title", "when", "detail"]); });
+
     return {
       schema: 1,
       users: Util.clone(Config.DEFAULT_USERS),
       currentUserId: "u_jihousheng",
-      classInfo: Util.clone(Config.DEFAULT_CLASS_INFO),
+      classInfo: classInfo,
       manual: Util.clone(Config.DEFAULT_MANUAL),
       memories: memories,
       pending: [],

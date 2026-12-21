@@ -341,12 +341,7 @@ a { color: var(--jade); }
 .login-mark { width: 52px; height: 52px; margin: 0 auto 12px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: linear-gradient(145deg, #f4d291, #d8a14b); color: #1b2f2d; font-family: var(--font-serif); font-size: 26px; font-weight: 800; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .3); }
 .login-top h2 { margin: 0 0 4px; font-family: var(--font-serif); font-size: 22px; color: var(--ink); }
 .login-top p { margin: 0; font-size: 11.5px; color: var(--muted); }
-.login-users { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 14px 0 16px; }
-.login-user { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px 5px 5px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--text-2); font-size: 11.5px; cursor: pointer; transition: border-color .16s, background .16s; }
-.login-user.active { border-color: var(--jade); background: var(--jade-tint); color: var(--jade-800); font-weight: 600; }
-.login-user.login-add { border-style: dashed; color: var(--jade-700); }
 .login-select { appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2374827f' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; padding-right: 32px; }
-.login-user .avatar { width: 24px; height: 24px; font-size: 11px; border-radius: 8px; }
 .login-input { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 11px; background: #fff; color: var(--text); font-family: inherit; font-size: 13px; outline: none; }
 .login-input + .login-input { margin-top: 8px; }
 .login-hint { margin: 0 0 10px; font-size: 11.5px; line-height: 1.6; color: var(--muted); text-align: center; }
@@ -982,7 +977,7 @@ a { color: var(--jade); }
 }
 @media (max-width: 1180px) {
   .chat-layout { grid-template-columns: 1fr; height: auto; min-height: 0; }
-  .chat-panel { height: calc(100vh - 126px); min-height: 540px; }
+  .chat-panel { height: calc(100vh - 126px); height: calc(100dvh - 126px); min-height: 540px; }
   .chat-rail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; align-items: start; }
   .rail-card { height: 100%; }
   .memory-grid { grid-template-columns: 1fr; }
@@ -1033,7 +1028,7 @@ a { color: var(--jade); }
   .topbar { position: static; height: 42px; padding: 0 16px; background: transparent; border-bottom: none; backdrop-filter: none; }
   .topbar-date { display: none; }
   .view { padding: 6px 16px 28px; }
-  .chat-panel { height: calc(100vh - 176px); min-height: 500px; border-radius: 20px; }
+  .chat-panel { height: calc(100vh - 176px); height: calc(100dvh - 176px); min-height: 500px; border-radius: 20px; }
   .chat-rail { grid-template-columns: 1fr; }
   .chat-head { padding: 11px 14px; }
   .chat-tools .dual-pill { display: none; }
@@ -1062,7 +1057,7 @@ a { color: var(--jade); }
   .boundary-grid { grid-template-columns: 1fr; }
   .culture-grid { grid-template-columns: 1fr; }
   .memory-page .page-actions .btn, .security-page .page-actions .btn { flex: 1; }
-  .modal-xl { height: calc(100vh - 20px); }
+  .modal-xl { height: calc(100vh - 20px); height: calc(100dvh - 20px); }
   .modal-overlay { padding: 10px; }
   .editor-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .foot-note { display: none; }
@@ -1073,7 +1068,7 @@ a { color: var(--jade); }
   .status-pill { height: 25px; font-size: 10px; padding: 0 8px; }
   .view { padding: 4px 12px 24px; }
   .chat-layout { gap: 12px; }
-  .chat-panel { height: calc(100vh - 162px); min-height: 470px; border-radius: 18px; }
+  .chat-panel { height: calc(100vh - 162px); height: calc(100dvh - 162px); min-height: 470px; border-radius: 18px; }
   .chat-name { font-size: 15.5px; }
   .chat-sub { font-size: 10.5px; }
   .chat-tools .btn span { display: none; }

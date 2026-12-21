@@ -4,7 +4,7 @@
   "private": true,
   "description": "独立的班级小管家智能体：双路径记忆、整合与遗忘、隐私脱敏、记忆安全与用户隔离",
   "scripts": {
-    "start": "python -m http.server 8765 --bind 127.0.0.1",
+    "start": "python serve.py 8765",
     "test": "node --test tests/core.test.js"
   },
   "engines": {

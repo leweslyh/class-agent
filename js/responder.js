@@ -219,6 +219,9 @@
     }
     var roles = (info.monitors || []).slice().sort(function (a, b) { return b.role.length - a.role.length; });
     var hit = roles.find(function (m) { return s.indexOf(m.role) >= 0; });
+    // "谁管班费/谁管图书" 这类问法不含岗位名，按职责关键词映射到岗位，避免落到 cultureQuery 之后答不出
+    if (!hit && /班费/.test(s)) hit = roles.find(function (m) { return /生活委员/.test(m.role) || /班费/.test(m.duty || ""); });
+    if (!hit && /图书|借书|阅读/.test(s)) hit = roles.find(function (m) { return /图书管理员/.test(m.role) || /图书/.test(m.duty || ""); });
     if (!hit) hit = (info.monitors || []).find(function (m) { return s.indexOf(m.name) >= 0 && /(职务|什么|谁|班干部)/.test(s); });
     if (!hit && /收.*作业|作业.*给谁|交.*作业/.test(s)) {
       var sub = Archive.SUBJECTS.find(function (x) { return s.indexOf(x) >= 0; });
