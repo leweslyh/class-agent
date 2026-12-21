@@ -15,6 +15,7 @@
 
   var STATE_KEY = "class_keeper_state_v1";
   var KEY_KEY = "class_keeper_api_v1";
+  var ASR_KEY_KEY = "class_keeper_asr_v1";
   var BROKEN_KEY = "class_keeper_state_v1_broken";
 
   /* 只接受安全的接口地址：必须是 https，且主机在允许集合内。
@@ -141,6 +142,21 @@
     } catch (e) { return false; }
   }
 
+  // 语音识别 Key：与文本模型 Key 分开存放；默认仅内存，勾选持久化才写入 localStorage
+  function loadAsrKey() {
+    try {
+      var raw = localStorage.getItem(ASR_KEY_KEY);
+      return raw ? (JSON.parse(raw).key || "") : "";
+    } catch (e) { return ""; }
+  }
+  function saveAsrKey(key, persist) {
+    try {
+      if (!key || !persist) localStorage.removeItem(ASR_KEY_KEY);
+      else localStorage.setItem(ASR_KEY_KEY, JSON.stringify({ key: key }));
+      return true;
+    } catch (e) { return false; }
+  }
+
   function exportPayload(state) {
     var clean = Util.clone(state);
     delete clean.credentials;
@@ -255,6 +271,7 @@
   return {
     STATE_KEY: STATE_KEY,
     KEY_KEY: KEY_KEY,
+    ASR_KEY_KEY: ASR_KEY_KEY,
     BROKEN_KEY: BROKEN_KEY,
     lastLoadRestored: function () { return lastLoadRestored; },
     normalizeState: normalizeState,
@@ -262,6 +279,8 @@
     save: save,
     loadKey: loadKey,
     saveKey: saveKey,
+    loadAsrKey: loadAsrKey,
+    saveAsrKey: saveAsrKey,
     exportPayload: exportPayload,
     importPayload: importPayload,
     resetAll: resetAll

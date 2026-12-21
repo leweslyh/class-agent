@@ -6,7 +6,7 @@
 (function () {
   "use strict";
   var C = window.CK;
-  var U = C.Util, P = C.Privacy, S = C.Security, A = C.Archive, M = C.Memory, R = C.Responder, AG = C.Agent, Store = C.Store, Config = C.Config;
+  var U = C.Util, P = C.Privacy, S = C.Security, A = C.Archive, M = C.Memory, R = C.Responder, AG = C.Agent, Store = C.Store, Config = C.Config, ASR = C.ASR;
   var esc = U.esc;
   var BOT_USER = { name: "班级小管家", avatar: "管", color: "#0f766e" };
   var Auth = C.Auth;
@@ -19,6 +19,7 @@
     state: null,
     view: "chat",
     apiKey: "",
+    asrKey: "",
     device: null,
     ui: {
       chatSending: false,
@@ -41,6 +42,8 @@
       voiceListening: false,
       voiceBase: "",
       recognition: null,
+      asrController: null,
+      asrSource: "",
       locked: false,
       loginTarget: "",
       loginMode: "register",
@@ -1349,6 +1352,24 @@
           "</section>" +
 
           '<section class="panel setting-card">' +
+            '<div class="ar-head"><h3>' + icon("mic", 17) + ' 语音识别</h3><span class="badge ' + (App.asrKey ? "badge-ok" : "badge-muted") + '">' + (App.asrKey ? "双通道竞速已启用" : "本地识别") + "</span></div>" +
+            '<div class="model-status ' + (App.asrKey ? "online" : "local") + '">' +
+              '<span class="model-orb">' + icon("mic", 22) + "</span>" +
+              "<div><b>" + (App.asrKey ? "本地浏览器 + 硅基流动并行" : "仅本地浏览器识别") + "</b><p>点麦克风后两条识别通道同时启动：本地 Web Speech API 与硅基流动 SenseVoice 谁先给出结果谁先上屏，随后自动停止另一路。填入 Key 可获得更准的中文识别。</p></div>" +
+            "</div>" +
+            '<div class="form-row">' +
+              '<label class="field-label" for="asr-key-input">硅基流动 API Key（可选，用于云端语音识别）</label>' +
+              '<div class="key-row"><input type="password" id="asr-key-input" class="input" autocomplete="off" spellcheck="false" placeholder="' + (App.asrKey ? "已保存（如需更换，粘贴新的 Key）" : "sk-...") + '" />' +
+                '<button class="btn btn-primary" type="button" data-action="save-asr-key">保存</button></div>' +
+              '<div class="key-foot"><span>' + icon("info", 12) + ' 模型：<code>' + esc(Config.ASR.model) + "</code>；可在" +
+                '<a href="https://cloud.siliconflow.cn/" target="_blank" rel="noopener noreferrer">硅基流动</a> 免费注册获取 Key。</span>' +
+                (App.asrKey ? '<button class="link-btn danger" type="button" data-action="clear-asr-key">清除语音 Key</button>' : "") + "</div>" +
+              '<label class="key-session-only"><input type="checkbox" id="asr-key-session-only" /> 仅本次会话使用，不保存到本机（共享电脑建议勾选）</label>' +
+            "</div>" +
+            '<div class="privacy-note">' + icon("shield-check", 14) + "<span><b>隐私说明：</b>语音只有在你点麦克风后才录制；本地识别完全在浏览器内完成，云端识别会把这段录音发给硅基流动。识别结果留在输入框可编辑，不自动发送、不写入长期记忆。</span></div>" +
+          "</section>" +
+
+          '<section class="panel setting-card">' +
             '<div class="ar-head"><h3>' + icon("brain", 17) + ' 记忆策略</h3><span class="ar-note">明确指令路径始终开启，保证同步生效</span></div>' +
             '<div class="toggle-row"><div><b>聊天内容自动整理</b><p>关闭后，普通聊天不再自动抽取记忆；你仍然可以明确说“记住 / 改成 / 忘掉”。</p></div>' +
               '<label class="switch-btn"><input type="checkbox" id="setting-autolearn"' + (s.autoExtract !== false ? " checked" : "") + ' /><span><i></i></span></label></div>' +
@@ -1689,35 +1710,57 @@
     }
   }
   function startVoice() {
-    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { toast("当前浏览器不支持语音输入，可使用 Edge / Chrome 或手动输入", "warn", 4200); return; }
     if (App.ui.voiceListening) return;
-    var rec = new SR();
-    rec.lang = "zh-CN";
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    var hasNative = !!SR;
+    var hasCloud = !!App.asrKey;
+    if (!hasNative && !hasCloud) {
+      toast("当前浏览器不支持语音识别，且未配置硅基流动 Key；请用 Edge / Chrome 或在设置里填入语音识别 Key", "warn", 5000);
+      return;
+    }
     App.ui.voiceBase = App.ui.composerDraft || "";
-    App.ui.recognition = rec;
-    rec.onstart = function () { App.ui.voiceListening = true; render(); };
-    rec.onresult = function (e) {
-      var finalText = "", interimText = "";
-      for (var i = e.resultIndex; i < e.results.length; i++) {
-        var t = e.results[i][0].transcript;
-        if (e.results[i].isFinal) finalText += t; else interimText += t;
+    App.ui.voiceListening = true;
+    App.ui.asrSource = hasCloud ? "双通道竞速" : "本地识别";
+    render();
+
+    var controller = ASR.race({
+      apiKey: App.asrKey,
+      maxSeconds: Config.ASR.maxSeconds,
+      url: Config.ASR.url,
+      model: Config.ASR.model,
+      onStart: function (native, cloud) {
+        if (!native && !cloud) { App.ui.voiceListening = false; render(); }
+      },
+      onInterim: function (text, source) {
+        setDraftAndInput(App.ui.voiceBase + text);
+      },
+      onStatus: function (s) {
+        if (s === "native") App.ui.asrSource = "本地识别中…";
+        else if (s === "cloud") App.ui.asrSource = "云端识别中…";
+        else if (s === "no-key") App.ui.asrSource = "本地识别";
+      },
+      onResult: function (text, source) {
+        setDraftAndInput(App.ui.voiceBase + text);
+        App.ui.voiceListening = false;
+        App.ui.asrController = null;
+        App.ui.asrSource = "";
+        render();
+        toast("语音已识别（" + (source === "cloud" ? "硅基流动" : "本地浏览器") + "），可修改后再发送", "ok", 3200);
+      },
+      onError: function (msg) {
+        toast(msg, "warn", 4500);
       }
-      setDraftAndInput(App.ui.voiceBase + finalText + interimText);
-    };
-    rec.onerror = function (e) {
-      var msg = e && e.error === "not-allowed" ? "请允许麦克风权限后重试" : ("语音识别失败：" + (e && e.error || "未知错误"));
-      toast(msg, "warn", 4200);
-    };
-    rec.onend = function () { App.ui.voiceListening = false; App.ui.recognition = null; render(); };
-    try { rec.start(); } catch (e) { toast("无法启动语音输入：" + (e && e.message ? e.message : e), "warn", 4200); }
+    });
+    App.ui.asrController = controller;
   }
   function stopVoice() {
-    if (App.ui.recognition) { try { App.ui.recognition.stop(); } catch (e) {} }
-    else { App.ui.voiceListening = false; render(); }
+    if (App.ui.asrController) {
+      try { App.ui.asrController.stop(); } catch (e) {}
+      App.ui.asrController = null;
+    }
+    App.ui.voiceListening = false;
+    App.ui.asrSource = "";
+    render();
   }
   function pickImage() {
     var input = document.getElementById("image-input");
@@ -2002,6 +2045,28 @@
     if (App.state.settings.llmEnabled) App.state.settings.llmEnabled = false;
     saveState(); render(); toast("已清除密钥并切回本地模式", "ok");
   }
+  function saveAsrKeyFromInput() {
+    var inp = document.getElementById("asr-key-input");
+    var key = inp ? inp.value.trim() : "";
+    var sessionOnly = !!(document.getElementById("asr-key-session-only") || {}).checked;
+    if (!key) {
+      if (App.asrKey && sessionOnly) { // 留空 + 会话模式：降级为仅内存
+        Store.saveAsrKey("", false);
+        render(); toast("语音识别已切换为仅本次会话模式", "ok"); return;
+      }
+      if (App.asrKey) { toast("已保存过语音 Key；如需更换请粘贴新的 Key", "info"); return; }
+      toast("请先粘贴硅基流动 API Key", "warn"); return;
+    }
+    if (key.length < 10 || !/^sk-/.test(key)) { toast("这个 Key 看起来不完整（应以 sk- 开头）", "warn"); return; }
+    Store.saveAsrKey(key, !sessionOnly);
+    App.asrKey = key;
+    render();
+    toast(sessionOnly ? "语音识别 Key 仅本次会话有效，双通道竞速已启用" : "语音识别 Key 已保存到本机，双通道竞速已启用", "ok", 4000);
+  }
+  function clearAsrKey() {
+    Store.saveAsrKey("", false); App.asrKey = "";
+    render(); toast("已清除语音 Key，切回本地识别", "ok");
+  }
   function addUserFromInput() {
     var inp = document.getElementById("new-user-name");
     var name = inp ? inp.value.trim() : "";
@@ -2077,6 +2142,7 @@
       message: "会清空这台设备上的<b>所有</b>使用者、记忆、对话、审计、班级档案修改与设置，回到首次打开的示例状态。已保存的 API Key 也会一并清除（如果不再需要在线增强，这更干净）。此操作不可恢复。",
       onConfirm: function () {
         Store.resetAll(); Store.saveKey(""); App.apiKey = "";
+        Store.saveAsrKey("", false); App.asrKey = "";
         App.state = C.Seed.createSeedState(nowMs());
         Store.save(App.state);
         App.ui.memoryFilter = "all"; App.ui.memorySearch = ""; App.ui.memoryType = "all"; App.ui.chatSending = false;
@@ -2206,6 +2272,8 @@
 
       if (act === "save-api-key") { saveApiKeyFromInput(); return; }
       if (act === "clear-api-key") { clearApiKey(); return; }
+      if (act === "save-asr-key") { saveAsrKeyFromInput(); return; }
+      if (act === "clear-asr-key") { clearAsrKey(); return; }
       if (act === "add-user") { addUserFromInput(); return; }
       if (act === "export-data") { exportMyData(); return; }
       if (act === "import-data") { var fi = document.getElementById("import-file"); if (fi) { fi.value = ""; fi.click(); } return; }
@@ -2338,6 +2406,7 @@
       }
       var savedKey = Store.loadKey();
       App.apiKey = savedKey.key || "";
+      App.asrKey = Store.loadAsrKey() || "";
       // 每次打开先做一轮轻量维护：清理已到期记忆（TTL），不打扰用户
       var rep = M.runMaintenance(App.state, { now: nowMs(), viewerId: App.state.currentUserId });
       if (rep.counts.expired + rep.counts.merged + rep.counts.conflicts + rep.counts.evicted > 0) saveState();

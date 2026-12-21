@@ -14,6 +14,7 @@ const LLM = require("../js/llm.js");
 const Agent = require("../js/agent.js");
 const Auth = require("../js/auth.js");
 const Store = require("../js/store.js");
+const ASR = require("../js/asr.js");
 
 const NOW = new Date(2026, 11, 21, 10, 0, 0).getTime(); // 2026-12-21 周一 10:00 本地时间
 const DAY = Util.DAY;
@@ -1163,4 +1164,40 @@ test("Markdown 渲染：行内代码内的强调标记不被解析", () => {
   const h = Util.mdToHtml("用 `**star**` 表示强调");
   assert.ok(h.includes("<code>**star**</code>"));
   assert.equal(h.includes("<strong>"), false);
+});
+
+// ============================================================
+// 13. 语音识别双通道竞速
+// ============================================================
+test("ASR：云端返回多格式解析与 SenseVoice 特殊 token 清理", () => {
+  assert.equal(ASR.parseResult({ text: "今天下午有体育课" }), "今天下午有体育课");
+  assert.equal(ASR.parseResult({ data: { text: " 明天 带 水彩笔 " } }), "明天 带 水彩笔");
+  assert.equal(ASR.parseResult({ segments: [{ text: "第一句" }, { text: "第二句" }] }), "第一句第二句");
+  assert.equal(ASR.parseResult("纯文本结果"), "纯文本结果");
+  assert.equal(ASR.parseResult({ text: "集合<|zh|><|NEUTRAL|>时间" }), "集合时间");
+  assert.equal(ASR.parseResult(null), "");
+});
+
+test("ASR：错误按状态码翻译成中文提示", () => {
+  assert.match(ASR.explainError(new Error("HTTP 401 Unauthorized")), /Key 无效/);
+  assert.match(ASR.explainError(new Error("HTTP 402 payment")), /余额不足/);
+  assert.match(ASR.explainError(new Error("HTTP 429 rate")), /频繁/);
+  assert.match(ASR.explainError(new Error("Failed to fetch")), /网络/);
+});
+
+test("ASR：WAV 编码产生合法 RIFF 头与 16bit PCM", () => {
+  const wav = ASR.encodeWav(new Float32Array([0, 0.5, -0.5, 1, -1]), 16000);
+  assert.ok(wav instanceof Blob);
+  assert.equal(wav.type, "audio/wav");
+  assert.equal(wav.size, 44 + 5 * 2);
+  return wav.arrayBuffer().then((buf) => {
+    const v = new DataView(buf);
+    const tag = (o, n) => String.fromCharCode.apply(null, new Uint8Array(buf, o, n));
+    assert.equal(tag(0, 4), "RIFF");
+    assert.equal(tag(8, 4), "WAVE");
+    assert.equal(tag(36, 4), "data");
+    assert.equal(v.getUint16(22, true), 1); // 单声道
+    assert.equal(v.getUint32(24, true), 16000);
+    assert.equal(v.getUint16(34, true), 16); // 16bit
+  });
 });

@@ -180,6 +180,15 @@
     apiUrl: "https://api.deepseek.com/chat/completions"
   };
 
+  // 语音识别（ASR）：本地浏览器识别 + 硅基流动 SenseVoice 双通道竞速，谁先出结果谁上屏
+  var ASR = {
+    provider: "硅基流动 SiliconFlow",
+    url: "https://api.siliconflow.cn/v1/audio/transcriptions",
+    model: "FunAudioLLM/SenseVoiceSmall",
+    maxSeconds: 30,
+    timeoutMs: 60000
+  };
+
   var MEMORY_TYPES = {
     preference: "偏好",
     study: "学习习惯",
@@ -320,6 +329,7 @@
     GUEST_USER: GUEST_USER,
     DEFAULT_CREDENTIALS: DEFAULT_CREDENTIALS,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
+    ASR: ASR,
     REGISTER_IDENTITIES: REGISTER_IDENTITIES,
     identityRole: identityRole,
     HEAD_TEACHER_ID: HEAD_TEACHER_ID,
