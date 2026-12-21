@@ -821,7 +821,9 @@ test("本地密码登录：PBKDF2 派生、正确/错误密码、弱密码、导
   assert.equal(payload.state.credentials, undefined);
   const imported = Store.importPayload(JSON.stringify(payload));
   assert.equal(imported.ok, true);
-  assert.equal(imported.state.credentials, undefined);
+  // 导入不信任文件里的凭据，但会为预设使用者恢复初始密码，保证切换时也需密码
+  assert.equal(imported.state.credentials.u_jihousheng.hash, Config.DEFAULT_CREDENTIALS.u_jihousheng.hash);
+  assert.equal(await Auth.verifyPassword(imported.state, "u_jihousheng", "123456"), true);
   // 修改密码后旧密码失效
   const changed = await Auth.setPassword(s, "u_jihousheng", "newpass123");
   assert.equal(changed.ok, true);
@@ -850,6 +852,17 @@ test("设备自动识别：手机横竖屏 / iPad / 桌面 / 窄窗桌面都能�
   assert.equal(desktop.mode, "desktop");
   assert.equal(desktop.isDesktop, true);
   assert.equal(narrowDesktop.mode, "tablet", "桌面窄窗按可用宽度降级为平板布局");
+});
+
+test("旧缓存状态导入后回填预设凭据，切换预设用户仍需密码", async () => {
+  // 模拟旧版本保存的状态：用户齐全但完全没有 credentials 字段
+  const old = fresh();
+  delete old.credentials;
+  const s = Store.normalizeState(JSON.parse(JSON.stringify(old)));
+  for (const id of ["u_jihousheng", "u_liranzhi", "u_guyifan", "u_liuyuanhe"]) {
+    assert.equal(Auth.hasPassword(s, id), true, id + " 应从旧状态回填初始密码");
+    assert.equal(await Auth.verifyPassword(s, id, "123456"), true);
+  }
 });
 
 test("预设使用者初始密码统一为 123456，且可各自改密", async () => {

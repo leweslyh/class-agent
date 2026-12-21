@@ -46,6 +46,15 @@
     return s;
   }
 
+  /* 凭据整体缺失（旧版本缓存 / 导入数据）时回填预设使用者初始密码，
+   * 确保切换预设用户同样需要密码校验。若凭据对象已存在则尊重用户改密/关闭密码的选择。 */
+  function ensurePresetCredentials(state) {
+    if (!state.credentials || typeof state.credentials !== "object" || Array.isArray(state.credentials)) {
+      state.credentials = Util.clone(Config.DEFAULT_CREDENTIALS);
+    }
+    return state;
+  }
+
   function normalizeState(raw) {
     if (!raw || typeof raw !== "object") return null;
     // users 必须非空且每项含有效 id，否则后续 currentUserId 取值会抛异常
@@ -68,6 +77,7 @@
       m.source = m.source || { kind: m.path || "manual", label: Config.PATH_LABELS[m.path] || "记忆", trust: 0.9 };
       return m;
     });
+    ensurePresetCredentials(state);
     state.pending = Array.isArray(state.pending) ? state.pending : [];
     state.audit = Array.isArray(state.audit) ? state.audit : [];
     state.consolidations = Array.isArray(state.consolidations) ? state.consolidations : [];
@@ -161,7 +171,9 @@
     var raw = parsed && parsed.state ? parsed.state : parsed;
     var state = normalizeState(raw);
     if (!state) return { ok: false, error: "文件结构不符合班级小管家数据格式（缺少 users / classInfo / memories）。" };
-    delete state.credentials; // 密码凭据不随导入恢复
+    delete state.credentials; // 导入文件里的密码凭据不信任、不恢复
+    // 但预设使用者需要恢复初始密码，否则切换他们时会被无密码放行
+    ensurePresetCredentials(state);
     // 班级档案与用户资料也属于可信底座，导入前同样做隐私扫描
     var classScan = Privacy.scanObject(state.classInfo);
     if (classScan.hasSensitive) {
