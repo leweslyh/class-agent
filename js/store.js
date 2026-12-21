@@ -78,6 +78,10 @@
       return m;
     });
     ensurePresetCredentials(state);
+    // 旧缓存状态没有访客用户时补回，保证“访客访问”入口始终可用
+    if (!state.users.some(function (u) { return u.id === Config.GUEST_USER.id; })) {
+      state.users.push(Util.clone(Config.GUEST_USER));
+    }
     state.pending = Array.isArray(state.pending) ? state.pending : [];
     state.audit = Array.isArray(state.audit) ? state.audit : [];
     state.consolidations = Array.isArray(state.consolidations) ? state.consolidations : [];

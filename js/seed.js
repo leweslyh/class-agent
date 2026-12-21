@@ -77,8 +77,10 @@
       };
     });
 
+    // 访客为无密码用户，登录页可直接进入；与预设使用者一起初始化会话
+    var allUsers = Config.DEFAULT_USERS.concat([Config.GUEST_USER]);
     var sessions = {};
-    Config.DEFAULT_USERS.forEach(function (u) {
+    allUsers.forEach(function (u) {
       sessions[u.id] = { id: Util.uid("ses"), startedAt: now, messages: [], lastTurn: null };
     });
 
@@ -93,7 +95,7 @@
 
     return {
       schema: 1,
-      users: Util.clone(Config.DEFAULT_USERS),
+      users: Util.clone(allUsers),
       // 预设使用者初始密码 123456 的凭据；用户改密后覆盖，导出/导入不携带
       credentials: Util.clone(Config.DEFAULT_CREDENTIALS),
       currentUserId: "u_jihousheng",

@@ -62,7 +62,7 @@ test("预设班级档案完整、详细且自洽", () => {
     assert.ok(kb.includes(kw), "班级档案格式化缺少：" + kw);
   }
   assert.equal(s.memories.length, 12);
-  assert.equal(s.users.length, 4);
+  assert.equal(s.users.length, 5, "4 个预设使用者 + 1 个访客");
   assert.equal(s.currentUserId, "u_jihousheng");
 });
 
@@ -852,6 +852,22 @@ test("设备自动识别：手机横竖屏 / iPad / 桌面 / 窄窗桌面都能�
   assert.equal(desktop.mode, "desktop");
   assert.equal(desktop.isDesktop, true);
   assert.equal(narrowDesktop.mode, "tablet", "桌面窄窗按可用宽度降级为平板布局");
+});
+
+test("访客用户：无密码、最小权限，随种子数据与旧缓存回填都存在", () => {
+  const s = fresh();
+  const guest = s.users.find(u => u.id === "u_guest");
+  assert.ok(guest, "种子数据应包含访客用户");
+  assert.equal(guest.name, "访客");
+  assert.equal(guest.role, "student", "访客应为最小权限");
+  assert.equal(Auth.hasPassword(s, "u_guest"), false, "访客不应有密码");
+  assert.ok(s.sessions.u_guest, "访客应有独立会话");
+  // 旧缓存状态缺少访客时也会补回
+  const old = JSON.parse(JSON.stringify(s));
+  old.users = old.users.filter(u => u.id !== "u_guest");
+  const restored = Store.normalizeState(old);
+  assert.ok(restored.users.some(u => u.id === "u_guest"), "旧缓存应补回访客用户");
+  assert.equal(Auth.hasPassword(restored, "u_guest"), false);
 });
 
 test("注册身份为学生/老师/其他/自定义四类，并正确映射到权限角色", () => {

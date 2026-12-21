@@ -253,8 +253,9 @@
           '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="密码" />';
         actionHTML =
           '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("lock", 15) + "登录</button>" +
-          '<button class="btn btn-ghost" type="button" data-action="login-mode-register">' + icon("user-plus", 15) + "注册新用户</button>";
-        footHTML = "本地账号仅保存在本浏览器，不展示预设使用者；忘记密码可在设置页为当前用户重设，或注册一个新用户。";
+          '<button class="btn btn-ghost" type="button" data-action="login-mode-register">' + icon("user-plus", 15) + "注册新用户</button>" +
+          '<button class="btn btn-ghost btn-block" type="button" data-action="login-guest">' + icon("eye", 15) + "访客访问（无需登录）</button>";
+        footHTML = "本地账号仅保存在本浏览器，不展示预设使用者；忘记密码可在设置页为当前用户重设，或注册一个新用户。访客空间为临时体验，不保存敏感信息。";
       }
     }
     root.innerHTML =
@@ -357,6 +358,23 @@
     var after = App.ui.afterLoginAction;
     App.ui.afterLoginAction = "";
     if (after === "archive-edit" && curUser().role === "teacher") openArchiveEditor();
+  }
+
+  // 访客访问：无需用户名/密码，直接进入无密码的访客空间（最小权限）
+  function enterGuest() {
+    var guest = App.state.users.find(function (u) { return u.id === Config.GUEST_USER.id; });
+    if (!guest) { guest = Util.clone(Config.GUEST_USER); App.state.users.push(guest); }
+    M.getSession(App.state, guest.id); // 确保会话存在
+    App.state.currentUserId = guest.id;
+    App.ui.locked = false;
+    App.ui.loginError = "";
+    App.ui.loginTarget = "";
+    App.ui.loginMode = "login";
+    App.ui.afterLoginAction = "";
+    saveState();
+    renderLogin();
+    render();
+    toast("已进入访客空间，可免费体验班级问答与记忆功能", "ok", 3600);
   }
 
   function lockScreen() {
@@ -2077,6 +2095,7 @@
       if (act === "toggle-user-menu") { ev.stopPropagation(); App.ui.userMenuOpen = !App.ui.userMenuOpen; renderSidebar(); return; }
       if (act === "switch-user") { switchUser(actionEl.dataset.user); return; }
       if (act === "login-submit") { submitLogin(); return; }
+      if (act === "login-guest") { enterGuest(); return; }
       if (act === "login-switch-other") {
         App.ui.loginTarget = "";
         App.ui.loginError = "";

@@ -168,6 +168,9 @@
     { id: "u_liuyuanhe", name: "刘远贺老师", role: "teacher", title: "班主任 · 语文", color: "#b7742a", avatar: "刘" }
   ];
 
+  // 访客用户：无密码、最小权限，登录页可一键直接进入，无需注册
+  var GUEST_USER = { id: "u_guest", name: "访客", role: "student", title: "访客", color: "#64748b", avatar: "客" };
+
   var DEFAULT_SETTINGS = {
     autoExtract: true,
     halfLifeDays: 30,
@@ -307,6 +310,7 @@
     DEFAULT_CLASS_INFO: DEFAULT_CLASS_INFO,
     DEFAULT_MANUAL: DEFAULT_MANUAL,
     DEFAULT_USERS: DEFAULT_USERS,
+    GUEST_USER: GUEST_USER,
     DEFAULT_CREDENTIALS: DEFAULT_CREDENTIALS,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     REGISTER_IDENTITIES: REGISTER_IDENTITIES,
