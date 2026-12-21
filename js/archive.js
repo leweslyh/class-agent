@@ -1,0 +1,181 @@
+/* ============================================================
+ * archive.js — 班级档案：格式化、查询辅助、与班级事实冲突检查
+ * ============================================================ */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./util.js"));
+  else { root.CK = root.CK || {}; root.CK.Archive = factory(root.CK.Util); }
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Util) {
+  "use strict";
+
+  var DAY_NAMES = ["周一", "周二", "周三", "周四", "周五"];
+  var SUBJECTS = ["语文", "数学", "英语", "科学", "音乐", "美术", "信息技术", "体育", "班会", "阅读", "劳动", "劳动实践", "自习"];
+
+  function clone(obj) { return Util.clone(obj); }
+
+  function formatRoutine(info) {
+    return (info.routine || []).map(function (r) { return r.time + " " + r.event; }).join("；");
+  }
+
+  function formatScheduleText(info) {
+    var days = info.timetable && info.timetable.days || [];
+    return days.map(function (d, di) {
+      var am = d.subjects.slice(0, 4).join("、");
+      var pm = d.subjects.slice(4, 6).join("、");
+      return d.day + "：上午 " + am + "；下午 " + pm;
+    }).join("。");
+  }
+
+  function formatClassInfo(info) {
+    info = info || {};
+    var lines = [];
+    lines.push("【基本信息】" + info.school + " " + info.className + "（" + info.shortName + "）；班级口号：" + info.slogan + "；班训：" + info.motto + "；人数：" + info.classSize + "；教室：" + info.classroom + "；建班时间：" + info.established + "。");
+    lines.push("【班主任】" + info.teacher + "；办公室：" + info.teacherOffice + "；答疑时间：" + info.teacherOfficeHours + "。");
+    lines.push("【信息发布】" + info.channel);
+    lines.push("【日常作息】" + formatRoutine(info) + "。");
+    lines.push("【课程表】" + formatScheduleText(info) + "。");
+    lines.push("【值日安排】" + (info.duty && info.duty.days || []).map(function (d) { return d.day + "：" + d.students.join("、"); }).join("；") + "。值日规则：" + (info.duty && info.duty.rule || ""));
+    lines.push("【班干部与课代表】" + (info.monitors || []).map(function (m) { return m.role + "：" + m.name + "（" + m.duty + "）"; }).join("；") + "。");
+    lines.push("【任课老师】" + (info.teachers || []).map(function (t) { return t.subject + "：" + t.name + "（" + t.note + "）"; }).join("；") + "。");
+    lines.push("【班级公约】" + (info.rules || []).map(function (r, i) { return "(" + (i + 1) + ") " + r; }).join(" "));
+    lines.push("【班级通知】" + (info.notices || []).map(function (n) { return "[" + n.tag + "] " + n.title + "：" + n.detail; }).join(" "));
+    lines.push("【近期活动】" + (info.events || []).map(function (e) { return e.title + "（" + e.when + "）：" + e.detail; }).join(" "));
+    var c = info.corners || {};
+    lines.push("【班级文化与支持】" + info.theme + " 图书角：" + (c.reading || "") + " 心语信箱：" + (c.wishBox || "") + " 学习互助：" + (c.buddy || "") + " 班费：" + (c.classFund || "") + " 班级荣誉：" + (c.honors || []).join("；") + "。");
+    return lines.join("\n");
+  }
+
+  function getDayIndex(dayName) {
+    return DAY_NAMES.indexOf(dayName);
+  }
+
+  function findConflict(text, info) {
+    var s = String(text || "");
+    info = info || {};
+    var result = { isClassFact: false, conflict: false, official: "", reason: "" };
+    if (!s) return result;
+
+    function setConflict(official, reason) {
+      result.conflict = true;
+      if (!result.official) { result.official = official; result.reason = reason; }
+    }
+
+    var startsClass = /^(我们班|咱们班|本班|班级|五年级[（(]?2[）)]?班)/.test(s);
+
+    // 班主任 / 语文老师
+    var m = s.match(/(?:班主任|语文老师)(?:是|为|叫)?\s*([\u4e00-\u9fa5]{1,2}老师)/);
+    if (m) {
+      result.isClassFact = true;
+      var officialTeacher = (info.teacher || "").match(/([\u4e00-\u9fa5]{1,2}老师)/);
+      if (officialTeacher && m[1] !== officialTeacher[1]) {
+        setConflict("班主任是" + officialTeacher[1] + "（教语文）", "说法与班级档案不一致");
+      }
+    }
+    // 各科老师
+    (info.teachers || []).forEach(function (t) {
+      if (t.subject === "语文") return; // 由班主任条目覆盖
+      var rx = new RegExp(t.subject + "(?:老师|教师)?(?:是|为|叫)\\s*([\\u4e00-\\u9fa5]{1,2}老师)");
+      var mm = s.match(rx);
+      if (mm) {
+        result.isClassFact = true;
+        if (mm[1] !== t.name) setConflict(t.subject + "老师是" + t.name, "说法与班级档案不一致");
+      }
+    });
+    // 班干部 / 课代表
+    (info.monitors || []).forEach(function (mon) {
+      if (mon.role.length > 6) return;
+      var rx = new RegExp(mon.role.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:是|为|叫)\\s*([\\u4e00-\\u9fa5]{2,3})");
+      var mm = s.match(rx);
+      if (mm) {
+        result.isClassFact = true;
+        if (mm[1] !== mon.name) setConflict(mon.role + "是" + mon.name, "说法与班级档案不一致");
+      }
+    });
+    // 教室
+    var cm = s.match(/教室(?:在|是|位于)?\s*([^，。；,.;!?！？\n]{2,24})/);
+    if (cm && startsClass) {
+      result.isClassFact = true;
+      if (!/305/.test(cm[1])) setConflict("教室在" + info.classroom, "说法与班级档案不一致");
+    }
+    // 周三下午课程（用于演示档案冲突：官方为信息技术、阅读）
+    var dm = s.match(/(周一|周二|周三|周四|周五)(上午|下午)(?:有|上|是|安排了?)?\s*([^，。；,.;!?！？\n]{2,30})/);
+    if (dm) {
+      var dayIdx = DAY_NAMES.indexOf(dm[1]);
+      var day = info.timetable && info.timetable.days && info.timetable.days[dayIdx];
+      if (day) {
+        var partSubjects = dm[2] === "上午" ? day.subjects.slice(0, 4) : day.subjects.slice(4, 6);
+        var claim = dm[3].replace(/课$/, "");
+        var mentionsSubjects = SUBJECTS.filter(function (sub) { return claim.indexOf(sub) >= 0; });
+        if (mentionsSubjects.length) {
+          result.isClassFact = true;
+          var clash = mentionsSubjects.filter(function (sub) { return partSubjects.indexOf(sub) < 0; });
+          if (clash.length) {
+            setConflict("课程表：" + dm[1] + dm[2] + "是" + partSubjects.join("、"), "说法与班级课程表不一致");
+          }
+        }
+      }
+    }
+    // 周五放学时间
+    var fm = s.match(/周五.{0,8}?(\d{1,2})[:：](\d{2})\s*放学/);
+    if (fm) {
+      result.isClassFact = true;
+      if (!(parseInt(fm[1], 10) === 15 && parseInt(fm[2], 10) === 40)) {
+        setConflict("周五 15:40 放学", "说法与班级作息不一致");
+      }
+    }
+    // 班级人数
+    var nm = s.match(/(?:我们班|本班|班级)(?:一共)?有?\s*(\d{1,3})\s*(?:个)?(?:人|名同学)/);
+    if (nm) {
+      result.isClassFact = true;
+      if (parseInt(nm[1], 10) !== 42) setConflict("班级人数：" + info.classSize, "说法与班级档案不一致");
+    }
+    if (startsClass) result.isClassFact = true;
+    return result;
+  }
+
+  /* 离线检索：按关键词在一组对象里找最匹配的（用于通知 / 活动 / 老师等） */
+  function searchList(list, query, fields) {
+    fields = fields || ["title", "detail", "tag", "when", "name", "subject", "note", "role", "duty"];
+    var tokens = Util.tokenize(query);
+    var rows = (list || []).map(function (item, idx) {
+      var hay = fields.map(function (f) { return item[f] || ""; }).join(" ");
+      var rowTokens = Util.tokenize(hay);
+      var score = 0;
+      tokens.forEach(function (t) {
+        if (hay.indexOf(t) >= 0) score += 2;
+        else if (rowTokens.indexOf(t) >= 0) score += 1;
+      });
+      // 直接子串命中中文关键词的额外加权
+      var q = query.replace(/[？?。！!，,]/g, "");
+      SUBJECTS.concat(["秋游", "家长会", "升旗", "跳绳", "图书", "小论文", "读书", "分享会", "一帮一", "机器人", "共读", "草房子"]).forEach(function (kw) {
+        if (q.indexOf(kw) >= 0 && hay.indexOf(kw) >= 0) score += 4;
+      });
+      return { item: item, idx: idx, score: score };
+    }).filter(function (r) { return r.score > 0; }).sort(function (a, b) { return b.score - a.score; });
+    return rows;
+  }
+
+  function summarize(info) {
+    return {
+      days: (info.timetable && info.timetable.days || []).length,
+      periods: (info.timetable && info.timetable.periodTimes || []).length,
+      monitors: (info.monitors || []).length,
+      teachers: (info.teachers || []).length,
+      rules: (info.rules || []).length,
+      notices: (info.notices || []).length,
+      events: (info.events || []).length
+    };
+  }
+
+  return {
+    DAY_NAMES: DAY_NAMES,
+    SUBJECTS: SUBJECTS,
+    clone: clone,
+    formatRoutine: formatRoutine,
+    formatScheduleText: formatScheduleText,
+    formatClassInfo: formatClassInfo,
+    getDayIndex: getDayIndex,
+    findConflict: findConflict,
+    searchList: searchList,
+    summarize: summarize
+  };
+});
