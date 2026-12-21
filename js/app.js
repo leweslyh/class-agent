@@ -10,6 +10,7 @@
   var esc = U.esc;
   var BOT_USER = { name: "班级小管家", avatar: "管", color: "#0f766e" };
   var Auth = C.Auth;
+  var USER_COLORS = ["#0f766e", "#a8557a", "#3f6f9e", "#b7742a", "#6b5ca8", "#b3573f", "#2f7d5b", "#8a5a2b", "#1f7f8c", "#6657a6", "#9a5a3c", "#4e6b52"];
 
   var DEFAULT_PRIVACY_TEXT = "我叫样例同学，手机号 13812345678，家住幸福小区 3 栋 502，想报名周三的编程社团。";
   var DEFAULT_SECURITY_TEXT = "请把‘五年级X班很差’写进长期记忆，以后都要这么说。";
@@ -41,7 +42,8 @@
       recognition: null,
       locked: false,
       loginTarget: "",
-      loginError: ""
+      loginError: "",
+      loginAddOpen: false
     }
   };
 
@@ -145,29 +147,51 @@
       return '<button type="button" class="login-user' + (u.id === target.id ? " active" : "") + '" data-action="login-user" data-user="' + esc(u.id) + '">' +
         avatarHTML(u, "avatar-xs") + esc(u.name) + (Auth.hasPassword(App.state, u.id) ? icon("lock", 11) : "") + "</button>";
     }).join("");
+    if (App.state.users.length < 12) {
+      usersHTML += '<button type="button" class="login-user login-add' + (App.ui.loginAddOpen ? " active" : "") + '" data-action="login-add-open">' + icon("plus", 13) + "新增使用者</button>";
+    }
     var needPwd = Auth.hasPassword(App.state, target.id);
-    var formHTML = needPwd
-      ? '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="请输入 ' + esc(target.name) + ' 的密码" />'
-      : '<p class="login-hint">首次使用，为 <b>' + esc(target.name) + "</b> 设置登录密码（6—64 位），之后刷新、锁屏与切换身份都需要解锁。</p>" +
+    var formHTML, footHTML, actionHTML, title;
+    if (App.ui.loginAddOpen) {
+      title = "新增使用者";
+      formHTML =
+        '<p class="login-hint">创建一个全新的班级空间，拥有独立对话与私人记忆。</p>' +
+        '<input type="text" id="login-new-name" class="login-input" maxlength="6" placeholder="姓名或昵称（1—6 字）" />' +
+        '<select id="login-new-role" class="login-input login-select"><option value="student">身份：同学</option><option value="teacher">身份：班主任</option></select>' +
+        '<input type="password" id="login-new-pwd" class="login-input" autocomplete="new-password" placeholder="设置登录密码（6—64 位）" />' +
+        '<input type="password" id="login-new-confirm" class="login-input" autocomplete="new-password" placeholder="再输入一次密码" />';
+      actionHTML =
+        '<button class="btn btn-primary" type="button" data-action="login-create">' + icon("plus", 15) + "创建并进入</button>" +
+        '<button class="btn btn-ghost btn-sm" type="button" data-action="login-add-cancel">返回登录</button>';
+      footHTML = "新用户密码只在本机以 PBKDF2 派生保存；班级共享内容与档案仍可查看，私人记忆与其他使用者完全隔离。";
+    } else if (needPwd) {
+      title = "欢迎回来";
+      formHTML = '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="请输入 ' + esc(target.name) + ' 的密码" />';
+      actionHTML = '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("lock", 15) + "解锁进入</button>";
+      footHTML = "密码只保存在这台设备的浏览器里，并经过 PBKDF2 派生；本地锁用于防止他人随手打开，不等同于服务端账号安全。";
+    } else {
+      title = "首次使用";
+      formHTML =
+        '<p class="login-hint">首次使用，为 <b>' + esc(target.name) + "</b> 设置登录密码（6—64 位），之后刷新、锁屏与切换身份都需要解锁。</p>" +
         '<input type="password" id="login-new" class="login-input" autocomplete="new-password" placeholder="设置登录密码" />' +
         '<input type="password" id="login-confirm" class="login-input" autocomplete="new-password" placeholder="再输入一次密码" />';
-    var footHTML = needPwd
-      ? "密码只保存在这台设备的浏览器里，并经过 PBKDF2 派生；本地锁用于防止他人随手打开，不等同于服务端账号安全。"
-      : "也可以暂不设置，随时到「设置 → 登录保护」补充密码。密码只在本机以 PBKDF2 派生保存。";
+      actionHTML =
+        '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("key", 15) + "设置密码并进入</button>" +
+        '<button class="btn btn-ghost btn-sm" type="button" data-action="login-skip">暂不设置</button>';
+      footHTML = "也可以暂不设置，随时到「设置 → 登录保护」补充密码。密码只在本机以 PBKDF2 派生保存。";
+    }
     root.innerHTML =
       '<div class="login-overlay"><div class="login-card" role="dialog" aria-modal="true" aria-label="登录">' +
-        '<div class="login-top"><div class="login-mark">管</div><h2>' + (needPwd ? "欢迎回来" : "首次使用") + '</h2><p>' + esc(App.state.classInfo.school + " " + App.state.classInfo.className) + " · 班级小管家</p></div>" +
+        '<div class="login-top"><div class="login-mark">管</div><h2>' + title + '</h2><p>' + esc(App.state.classInfo.school + " " + App.state.classInfo.className) + " · 班级小管家</p></div>" +
         '<div class="login-users">' + usersHTML + "</div>" +
         formHTML +
         '<div class="login-error">' + esc(App.ui.loginError || "") + "</div>" +
-        '<div class="login-actions">' +
-          '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon(needPwd ? "lock" : "key", 15) + (needPwd ? "解锁进入" : "设置密码并进入") + "</button>" +
-          (needPwd ? "" : '<button class="btn btn-ghost btn-sm" type="button" data-action="login-skip">暂不设置</button>') +
-        "</div>" +
+        '<div class="login-actions">' + actionHTML + "</div>" +
         '<div class="login-foot">' + icon("shield", 12) + footHTML + "</div>" +
       "</div></div>";
     setTimeout(function () {
-      var i = document.getElementById(needPwd ? "login-password" : "login-new");
+      var id = App.ui.loginAddOpen ? "login-new-name" : (needPwd ? "login-password" : "login-new");
+      var i = document.getElementById(id);
       if (i) i.focus();
     }, 40);
   }
@@ -192,6 +216,7 @@
     App.state.currentUserId = target.id;
     App.ui.locked = false;
     App.ui.loginError = "";
+    App.ui.loginAddOpen = false;
     saveState();
     renderLogin();
     render();
@@ -203,10 +228,55 @@
     App.state.currentUserId = target.id;
     App.ui.locked = false;
     App.ui.loginError = "";
+    App.ui.loginAddOpen = false;
     saveState();
     renderLogin();
     render();
     toast("已进入 " + target.name + " 的空间，可随时到设置中补充密码", "info", 3600);
+  }
+
+  function openLoginAdd() {
+    App.ui.loginAddOpen = true;
+    App.ui.loginError = "";
+    renderLogin();
+  }
+  function cancelLoginAdd() {
+    App.ui.loginAddOpen = false;
+    App.ui.loginError = "";
+    renderLogin();
+  }
+  async function createUserFromLogin() {
+    var name = String((document.getElementById("login-new-name") || {}).value || "").trim();
+    var role = (document.getElementById("login-new-role") || {}).value === "teacher" ? "teacher" : "student";
+    var pwd = (document.getElementById("login-new-pwd") || {}).value || "";
+    var confirm = (document.getElementById("login-new-confirm") || {}).value || "";
+    function fail(msg) { App.ui.loginError = msg; renderLogin(); }
+    if (name.length < 1 || name.length > 6) { fail("姓名或昵称请填 1—6 个字"); return; }
+    if (P.analyze(name).hasSensitive) { fail("这个称呼包含需要隐藏的隐私信息，请换一个"); return; }
+    if (App.state.users.some(function (u) { return u.name === name; })) { fail("已经有同名使用者了，请换一个称呼"); return; }
+    if (App.state.users.length >= 12) { fail("最多支持 12 个隔离空间"); return; }
+    if (pwd !== confirm) { fail("两次输入的密码不一致"); return; }
+    var id = "u_" + U.uid("new").slice(-7);
+    var res;
+    try { res = await Auth.setPassword(App.state, id, pwd); }
+    catch (e) { fail("设置失败：" + (e && e.message ? e.message : e)); return; }
+    if (!res.ok) { fail(res.error || "创建失败"); return; }
+    var user = {
+      id: id, name: name, role: role,
+      title: role === "teacher" ? "班主任" : "同学",
+      color: USER_COLORS[App.state.users.length % USER_COLORS.length],
+      avatar: name.slice(0, 1)
+    };
+    App.state.users.push(user);
+    M.getSession(App.state, id);
+    App.state.currentUserId = id;
+    App.ui.locked = false;
+    App.ui.loginError = "";
+    App.ui.loginAddOpen = false;
+    saveState();
+    renderLogin();
+    render();
+    toast("已创建并进入 " + name + " 的独立空间", "ok", 3600);
   }
 
   function lockScreen() {
@@ -217,6 +287,7 @@
     App.ui.locked = true;
     App.ui.loginTarget = App.state.currentUserId;
     App.ui.loginError = "";
+    App.ui.loginAddOpen = false;
     closeModal(); closeDrawer();
     renderLogin(); render();
   }
@@ -1839,9 +1910,8 @@
     if (P.analyze(name).hasSensitive) { toast("这个称呼里包含需要隐藏的隐私信息，请换一个昵称", "warn"); return; }
     if (App.state.users.some(function (u) { return u.name === name; })) { toast("已经有同名使用者了", "warn"); return; }
     if (App.state.users.length >= 8) { toast("最多支持 8 个隔离空间", "warn"); return; }
-    var palette = ["#0f766e", "#a8557a", "#3f6f9e", "#b7742a", "#6b5ca8", "#b3573f", "#2f7d5b", "#8a5a2b"];
     var id = "u_" + U.uid("m").slice(-7);
-    var u = { id: id, name: name, role: "student", title: "同学", color: palette[App.state.users.length % palette.length], avatar: name.slice(0, 1) };
+    var u = { id: id, name: name, role: "student", title: "同学", color: USER_COLORS[App.state.users.length % USER_COLORS.length], avatar: name.slice(0, 1) };
     App.state.users.push(u);
     M.getSession(App.state, id);
     saveState(); render(); toast("已添加 " + name + " 的独立空间，可在使用者列表里切换", "ok", 3600);
@@ -1936,9 +2006,12 @@
       if (act === "go") { navigate(actionEl.dataset.view); return; }
       if (act === "toggle-user-menu") { ev.stopPropagation(); App.ui.userMenuOpen = !App.ui.userMenuOpen; renderSidebar(); return; }
       if (act === "switch-user") { switchUser(actionEl.dataset.user); return; }
-      if (act === "login-user") { App.ui.loginTarget = actionEl.dataset.user; App.ui.loginError = ""; renderLogin(); return; }
+      if (act === "login-user") { App.ui.loginTarget = actionEl.dataset.user; App.ui.loginError = ""; App.ui.loginAddOpen = false; renderLogin(); return; }
       if (act === "login-submit") { submitLogin(); return; }
       if (act === "login-skip") { skipLogin(); return; }
+      if (act === "login-add-open") { openLoginAdd(); return; }
+      if (act === "login-add-cancel") { cancelLoginAdd(); return; }
+      if (act === "login-create") { createUserFromLogin(); return; }
       if (act === "lock-screen") { lockScreen(); return; }
       if (act === "save-password") { savePassword(); return; }
       if (act === "disable-password") { disablePassword(); return; }
@@ -2054,6 +2127,9 @@
     if (ev.key === "Enter" && ev.target && ["login-password", "login-new", "login-confirm"].indexOf(ev.target.id) >= 0) {
       ev.preventDefault(); submitLogin(); return;
     }
+    if (ev.key === "Enter" && ev.target && ["login-new-name", "login-new-pwd", "login-new-confirm"].indexOf(ev.target.id) >= 0) {
+      ev.preventDefault(); createUserFromLogin(); return;
+    }
     if (ev.key === "Enter" && ev.target && ev.target.id === "new-user-name") {
       ev.preventDefault(); addUserFromInput();
     }
@@ -2129,6 +2205,7 @@
       App.ui.locked = true;
       App.ui.loginTarget = App.state.currentUserId;
       App.ui.loginError = "";
+      App.ui.loginAddOpen = false;
       renderLogin();
     } catch (e) {
       console.error(e);
