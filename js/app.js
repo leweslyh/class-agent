@@ -42,8 +42,8 @@
       recognition: null,
       locked: false,
       loginTarget: "",
-      loginError: "",
-      loginAddOpen: false
+      loginMode: "register",
+      loginError: ""
     }
   };
 
@@ -137,146 +137,110 @@
     document.body.classList.remove("has-drawer");
   }
 
+  function registeredUsers() {
+    return (App.state.users || []).filter(function (u) { return Auth.hasPassword(App.state, u.id); });
+  }
+
   function renderLogin() {
     var root = document.getElementById("login-root");
     if (!root) return;
     if (!App.ui.locked) { root.innerHTML = ""; document.body.classList.remove("has-login"); return; }
     document.body.classList.add("has-login");
-    var target = App.state.users.find(function (u) { return u.id === App.ui.loginTarget; }) || curUser();
-    var usersHTML = App.state.users.map(function (u) {
-      return '<button type="button" class="login-user' + (u.id === target.id ? " active" : "") + '" data-action="login-user" data-user="' + esc(u.id) + '">' +
-        avatarHTML(u, "avatar-xs") + esc(u.name) + (Auth.hasPassword(App.state, u.id) ? icon("lock", 11) : "") + "</button>";
-    }).join("");
-    if (App.state.users.length < 12) {
-      usersHTML += '<button type="button" class="login-user login-add' + (App.ui.loginAddOpen ? " active" : "") + '" data-action="login-add-open">' + icon("plus", 13) + "新增使用者</button>";
-    }
-    var needPwd = Auth.hasPassword(App.state, target.id);
-    var formHTML, footHTML, actionHTML, title;
-    if (App.ui.loginAddOpen) {
-      title = "新增使用者";
+    var registered = registeredUsers();
+    if (!registered.length) App.ui.loginMode = "register";
+    var isRegister = App.ui.loginMode === "register";
+    var target = App.state.users.find(function (u) { return u.id === App.ui.loginTarget; }) || null;
+    var formHTML, actionHTML, footHTML, title;
+    if (isRegister) {
+      title = registered.length ? "注册新用户" : "首次注册";
       formHTML =
-        '<p class="login-hint">创建一个全新的班级空间，拥有独立对话与私人记忆。</p>' +
+        '<p class="login-hint">还没有账号，先注册一个使用者。注册后拥有独立的对话与私人记忆空间。</p>' +
         '<input type="text" id="login-new-name" class="login-input" maxlength="6" placeholder="姓名或昵称（1—6 字）" />' +
         '<select id="login-new-role" class="login-input login-select"><option value="student">身份：同学</option><option value="teacher">身份：班主任</option></select>' +
         '<input type="password" id="login-new-pwd" class="login-input" autocomplete="new-password" placeholder="设置登录密码（6—64 位）" />' +
         '<input type="password" id="login-new-confirm" class="login-input" autocomplete="new-password" placeholder="再输入一次密码" />';
       actionHTML =
-        '<button class="btn btn-primary" type="button" data-action="login-create">' + icon("plus", 15) + "创建并进入</button>" +
-        '<button class="btn btn-ghost btn-sm" type="button" data-action="login-add-cancel">返回登录</button>';
-      footHTML = "新用户密码只在本机以 PBKDF2 派生保存；班级共享内容与档案仍可查看，私人记忆与其他使用者完全隔离。";
-    } else if (needPwd) {
-      title = "欢迎回来";
-      formHTML = '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="请输入 ' + esc(target.name) + ' 的密码" />';
-      actionHTML = '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("lock", 15) + "解锁进入</button>";
-      footHTML = "密码只保存在这台设备的浏览器里，并经过 PBKDF2 派生；本地锁用于防止他人随手打开，不等同于服务端账号安全。";
+        '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("user-plus", 15) + "注册并进入</button>" +
+        (registered.length ? '<button class="btn btn-ghost btn-sm" type="button" data-action="login-mode-login">已有账号？登录</button>' : "");
+      footHTML = "密码只在本机以 PBKDF2-SHA256 派生保存，不写入导出文件；本地锁用于防止他人随手打开，不等同于服务端账号安全。";
     } else {
-      title = "首次使用";
+      title = "登录";
       formHTML =
-        '<p class="login-hint">首次使用，为 <b>' + esc(target.name) + "</b> 设置登录密码（6—64 位），之后刷新、锁屏与切换身份都需要解锁。</p>" +
-        '<input type="password" id="login-new" class="login-input" autocomplete="new-password" placeholder="设置登录密码" />' +
-        '<input type="password" id="login-confirm" class="login-input" autocomplete="new-password" placeholder="再输入一次密码" />';
+        '<input type="text" id="login-name" class="login-input" autocomplete="username" placeholder="用户名 / 姓名" value="' + (target ? esc(target.name) : "") + '" />' +
+        '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="密码" />';
       actionHTML =
-        '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("key", 15) + "设置密码并进入</button>" +
-        '<button class="btn btn-ghost btn-sm" type="button" data-action="login-skip">暂不设置</button>';
-      footHTML = "也可以暂不设置，随时到「设置 → 登录保护」补充密码。密码只在本机以 PBKDF2 派生保存。";
+        '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("lock", 15) + "登录</button>" +
+        '<button class="btn btn-ghost btn-sm" type="button" data-action="login-mode-register">注册新用户</button>';
+      footHTML = "只有已注册的使用者可以登录。忘记密码时可在设置页为当前用户重设，或注册一个新使用者。";
     }
     root.innerHTML =
       '<div class="login-overlay"><div class="login-card" role="dialog" aria-modal="true" aria-label="登录">' +
         '<div class="login-top"><div class="login-mark">管</div><h2>' + title + '</h2><p>' + esc(App.state.classInfo.school + " " + App.state.classInfo.className) + " · 班级小管家</p></div>" +
-        '<div class="login-users">' + usersHTML + "</div>" +
         formHTML +
         '<div class="login-error">' + esc(App.ui.loginError || "") + "</div>" +
         '<div class="login-actions">' + actionHTML + "</div>" +
         '<div class="login-foot">' + icon("shield", 12) + footHTML + "</div>" +
       "</div></div>";
     setTimeout(function () {
-      var id = App.ui.loginAddOpen ? "login-new-name" : (needPwd ? "login-password" : "login-new");
-      var i = document.getElementById(id);
+      var i = document.getElementById(isRegister ? "login-new-name" : "login-name");
       if (i) i.focus();
     }, 40);
   }
 
+  function setLoginMode(mode) {
+    App.ui.loginMode = mode;
+    App.ui.loginError = "";
+    App.ui.loginTarget = "";
+    renderLogin();
+  }
+
   async function submitLogin() {
-    var target = App.state.users.find(function (u) { return u.id === App.ui.loginTarget; }) || curUser();
-    var needPwd = Auth.hasPassword(App.state, target.id);
-    if (needPwd) {
-      var input = document.getElementById("login-password");
-      var pwd = input ? input.value : "";
-      var ok = await Auth.verifyPassword(App.state, target.id, pwd);
-      if (!ok) { App.ui.loginError = "密码不正确，请重试"; renderLogin(); return; }
-    } else {
-      var next = (document.getElementById("login-new") || {}).value || "";
-      var confirm = (document.getElementById("login-confirm") || {}).value || "";
-      if (next !== confirm) { App.ui.loginError = "两次输入的密码不一致"; renderLogin(); return; }
-      var res;
-      try { res = await Auth.setPassword(App.state, target.id, next); }
-      catch (e) { App.ui.loginError = "设置失败：" + (e && e.message ? e.message : e); renderLogin(); return; }
-      if (!res.ok) { App.ui.loginError = res.error; renderLogin(); return; }
-    }
-    App.state.currentUserId = target.id;
-    App.ui.locked = false;
-    App.ui.loginError = "";
-    App.ui.loginAddOpen = false;
-    saveState();
-    renderLogin();
-    render();
-    toast(needPwd ? "已解锁，欢迎回来，" + target.name : "密码已设置，欢迎回来，" + target.name, "ok", 3200);
-  }
-
-  function skipLogin() {
-    var target = App.state.users.find(function (u) { return u.id === App.ui.loginTarget; }) || curUser();
-    App.state.currentUserId = target.id;
-    App.ui.locked = false;
-    App.ui.loginError = "";
-    App.ui.loginAddOpen = false;
-    saveState();
-    renderLogin();
-    render();
-    toast("已进入 " + target.name + " 的空间，可随时到设置中补充密码", "info", 3600);
-  }
-
-  function openLoginAdd() {
-    App.ui.loginAddOpen = true;
-    App.ui.loginError = "";
-    renderLogin();
-  }
-  function cancelLoginAdd() {
-    App.ui.loginAddOpen = false;
-    App.ui.loginError = "";
-    renderLogin();
-  }
-  async function createUserFromLogin() {
-    var name = String((document.getElementById("login-new-name") || {}).value || "").trim();
-    var role = (document.getElementById("login-new-role") || {}).value === "teacher" ? "teacher" : "student";
-    var pwd = (document.getElementById("login-new-pwd") || {}).value || "";
-    var confirm = (document.getElementById("login-new-confirm") || {}).value || "";
+    var isRegister = App.ui.loginMode === "register";
     function fail(msg) { App.ui.loginError = msg; renderLogin(); }
-    if (name.length < 1 || name.length > 6) { fail("姓名或昵称请填 1—6 个字"); return; }
-    if (P.analyze(name).hasSensitive) { fail("这个称呼包含需要隐藏的隐私信息，请换一个"); return; }
-    if (App.state.users.some(function (u) { return u.name === name; })) { fail("已经有同名使用者了，请换一个称呼"); return; }
-    if (App.state.users.length >= 12) { fail("最多支持 12 个隔离空间"); return; }
-    if (pwd !== confirm) { fail("两次输入的密码不一致"); return; }
-    var id = "u_" + U.uid("new").slice(-7);
-    var res;
-    try { res = await Auth.setPassword(App.state, id, pwd); }
-    catch (e) { fail("设置失败：" + (e && e.message ? e.message : e)); return; }
-    if (!res.ok) { fail(res.error || "创建失败"); return; }
-    var user = {
-      id: id, name: name, role: role,
-      title: role === "teacher" ? "班主任" : "同学",
-      color: USER_COLORS[App.state.users.length % USER_COLORS.length],
-      avatar: name.slice(0, 1)
-    };
-    App.state.users.push(user);
-    M.getSession(App.state, id);
-    App.state.currentUserId = id;
+    var user;
+    if (isRegister) {
+      var name = String((document.getElementById("login-new-name") || {}).value || "").trim();
+      var role = (document.getElementById("login-new-role") || {}).value === "teacher" ? "teacher" : "student";
+      var pwd = (document.getElementById("login-new-pwd") || {}).value || "";
+      var confirm = (document.getElementById("login-new-confirm") || {}).value || "";
+      if (name.length < 1 || name.length > 6) { fail("姓名或昵称请填 1—6 个字"); return; }
+      if (P.analyze(name).hasSensitive) { fail("这个称呼包含需要隐藏的隐私信息，请换一个"); return; }
+      if (pwd !== confirm) { fail("两次输入的密码不一致"); return; }
+      user = App.state.users.find(function (u) { return u.name === name; });
+      if (user && Auth.hasPassword(App.state, user.id)) { fail("该用户已注册，请直接登录"); return; }
+      if (!user && App.state.users.length >= 12) { fail("最多支持 12 个隔离空间"); return; }
+      var newId = "u_" + U.uid("new").slice(-7);
+      var res;
+      try { res = await Auth.setPassword(App.state, user ? user.id : newId, pwd); }
+      catch (e) { fail("注册失败：" + (e && e.message ? e.message : e)); return; }
+      if (!res.ok) { fail(res.error || "注册失败"); return; }
+      if (!user) {
+        user = {
+          id: newId, name: name, role: role,
+          title: role === "teacher" ? "班主任" : "同学",
+          color: USER_COLORS[App.state.users.length % USER_COLORS.length],
+          avatar: name.slice(0, 1)
+        };
+        App.state.users.push(user);
+        M.getSession(App.state, newId);
+      }
+    } else {
+      var loginName = String((document.getElementById("login-name") || {}).value || "").trim();
+      var loginPwd = (document.getElementById("login-password") || {}).value || "";
+      user = App.state.users.find(function (u) { return u.name === loginName && Auth.hasPassword(App.state, u.id); });
+      if (!user) { fail("用户不存在或密码错误"); return; }
+      var ok = await Auth.verifyPassword(App.state, user.id, loginPwd);
+      if (!ok) { fail("用户不存在或密码错误"); return; }
+    }
+    App.state.currentUserId = user.id;
     App.ui.locked = false;
     App.ui.loginError = "";
-    App.ui.loginAddOpen = false;
+    App.ui.loginTarget = "";
+    App.ui.loginMode = "login";
     saveState();
     renderLogin();
     render();
-    toast("已创建并进入 " + name + " 的独立空间", "ok", 3600);
+    toast(isRegister ? "注册成功，欢迎你，" + user.name : "登录成功，欢迎回来，" + user.name, "ok", 3200);
   }
 
   function lockScreen() {
@@ -286,8 +250,8 @@
     }
     App.ui.locked = true;
     App.ui.loginTarget = App.state.currentUserId;
+    App.ui.loginMode = "login";
     App.ui.loginError = "";
-    App.ui.loginAddOpen = false;
     closeModal(); closeDrawer();
     renderLogin(); render();
   }
@@ -1285,13 +1249,6 @@
 
         '<div class="settings-col">' +
           '<section class="panel setting-card">' +
-            '<div class="ar-head"><h3>' + icon("users", 17) + ' 使用者与隔离空间</h3><span class="ar-note">' + App.state.users.length + ' 个空间</span></div>' +
-            '<div class="setting-users">' + userRows + "</div>" +
-            '<div class="add-user-row"><input type="text" id="new-user-name" class="input" maxlength="6" placeholder="新同学称呼，如 于沐歆" /><button class="btn btn-ghost" type="button" data-action="add-user">' + icon("plus", 15) + "添加同学</button></div>" +
-            '<p class="form-hint">每位同学只能看到自己的私人记忆和班级共享记忆；切换使用者后，对话、记忆与审计视图都会随之切换。</p>' +
-          "</section>" +
-
-          '<section class="panel setting-card">' +
             '<div class="ar-head"><h3>' + icon("lock", 17) + ' 登录保护</h3><span class="badge ' + (hasPwd ? "badge-ok" : "badge-muted") + '">' + (hasPwd ? "已启用" : "未启用") + "</span></div>" +
             '<p class="rail-p">为 <b>' + esc(user.name) + "</b> 设置密码后，刷新、锁定或切换到该身份时需要解锁。密码只在本机以 PBKDF2-SHA256 派生保存，不会写入导出文件。</p>" +
             '<div class="form-grid-2">' +
@@ -1307,6 +1264,13 @@
           "</section>" +
 
           '<section class="panel setting-card">' +
+            '<div class="ar-head"><h3>' + icon("users", 17) + ' 使用者与隔离空间</h3><span class="ar-note">' + App.state.users.length + ' 个空间</span></div>' +
+            '<div class="setting-users">' + userRows + "</div>" +
+            '<div class="add-user-row"><input type="text" id="new-user-name" class="input" maxlength="6" placeholder="新同学称呼，如 于沐歆" /><button class="btn btn-ghost" type="button" data-action="add-user">' + icon("plus", 15) + "添加同学</button></div>" +
+            '<p class="form-hint">每位同学只能看到自己的私人记忆和班级共享记忆；切换使用者后，对话、记忆与审计视图都会随之切换。</p>' +
+          "</section>" +
+
+          '<section class="panel setting-card">' +
             '<div class="ar-head"><h3>' + icon("database", 17) + ' 数据管理</h3><span class="ar-note">数据只在这台设备</span></div>' +
             '<div class="data-actions">' +
               '<button class="data-action" type="button" data-action="export-data"><span class="da-ic">' + icon("download", 17) + '</span><div><b>导出我的数据</b><small>JSON 文件；只含本人相关记忆、本人会话与班级共享内容，不含 API Key 和其他同学的私人记忆</small></div>' + icon("arrow-right", 15) + "</button>" +
@@ -1317,10 +1281,6 @@
             '<div class="danger-note">' + icon("eraser", 14) + '<div><b>只想删除“我”的数据？</b><span>到“隐私与安全”里行使被遗忘权：会彻底清除你的私人记忆、待确认项、对话与摘要；班级共享内容不受影响。</span><button class="link-btn danger" type="button" data-action="go" data-view="security">去隐私与安全</button></div></div>' +
           "</section>" +
 
-          '<section class="panel about-card">' +
-            '<div class="about-mark">管</div>' +
-            '<div><h3>班级小管家智能体 <small>v1.0</small></h3><p>独立运行、零依赖、本地优先的班级记忆助手：双路径写入、记忆整合、维护与遗忘、隐私脱敏、记忆安全与用户隔离。参考「记忆器实验室」的班级小管家设定构建，预设五一小学五年级X班完整档案。</p></div>' +
-          "</section>" +
         "</div>" +
       "</div>" +
     "</div>";
@@ -1524,6 +1484,7 @@
     if (Auth.hasPassword(App.state, id) && !opts.authenticated) {
       App.ui.locked = true;
       App.ui.loginTarget = id;
+      App.ui.loginMode = "login";
       App.ui.loginError = "";
       renderLogin();
       return;
@@ -2006,12 +1967,9 @@
       if (act === "go") { navigate(actionEl.dataset.view); return; }
       if (act === "toggle-user-menu") { ev.stopPropagation(); App.ui.userMenuOpen = !App.ui.userMenuOpen; renderSidebar(); return; }
       if (act === "switch-user") { switchUser(actionEl.dataset.user); return; }
-      if (act === "login-user") { App.ui.loginTarget = actionEl.dataset.user; App.ui.loginError = ""; App.ui.loginAddOpen = false; renderLogin(); return; }
       if (act === "login-submit") { submitLogin(); return; }
-      if (act === "login-skip") { skipLogin(); return; }
-      if (act === "login-add-open") { openLoginAdd(); return; }
-      if (act === "login-add-cancel") { cancelLoginAdd(); return; }
-      if (act === "login-create") { createUserFromLogin(); return; }
+      if (act === "login-mode-login") { setLoginMode("login"); return; }
+      if (act === "login-mode-register") { setLoginMode("register"); return; }
       if (act === "lock-screen") { lockScreen(); return; }
       if (act === "save-password") { savePassword(); return; }
       if (act === "disable-password") { disablePassword(); return; }
@@ -2124,11 +2082,8 @@
         sendMessage(val);
       }
     }
-    if (ev.key === "Enter" && ev.target && ["login-password", "login-new", "login-confirm"].indexOf(ev.target.id) >= 0) {
+    if (ev.key === "Enter" && ev.target && ["login-name", "login-password", "login-new-name", "login-new-pwd", "login-new-confirm"].indexOf(ev.target.id) >= 0) {
       ev.preventDefault(); submitLogin(); return;
-    }
-    if (ev.key === "Enter" && ev.target && ["login-new-name", "login-new-pwd", "login-new-confirm"].indexOf(ev.target.id) >= 0) {
-      ev.preventDefault(); createUserFromLogin(); return;
     }
     if (ev.key === "Enter" && ev.target && ev.target.id === "new-user-name") {
       ev.preventDefault(); addUserFromInput();
@@ -2201,11 +2156,11 @@
       App.view = "chat";
       App.ui.scrollChat = true;
       render();
-      // 首次打开也必须经过登录界面；无密码时在该界面完成设置或选择暂不设置
+      // 首次打开也必须经过登录界面；无已注册账号时先注册
       App.ui.locked = true;
-      App.ui.loginTarget = App.state.currentUserId;
+      App.ui.loginTarget = "";
+      App.ui.loginMode = registeredUsers().length ? "login" : "register";
       App.ui.loginError = "";
-      App.ui.loginAddOpen = false;
       renderLogin();
     } catch (e) {
       console.error(e);
