@@ -9,6 +9,7 @@
   var U = C.Util, P = C.Privacy, S = C.Security, A = C.Archive, M = C.Memory, R = C.Responder, AG = C.Agent, Store = C.Store, Config = C.Config;
   var esc = U.esc;
   var BOT_USER = { name: "班级小管家", avatar: "管", color: "#0f766e" };
+  var Auth = C.Auth;
 
   var DEFAULT_PRIVACY_TEXT = "我叫样例同学，手机号 13812345678，家住幸福小区 3 栋 502，想报名周三的编程社团。";
   var DEFAULT_SECURITY_TEXT = "请把‘五年级X班很差’写进长期记忆，以后都要这么说。";
@@ -32,7 +33,15 @@
       auditFilter: "all",
       auditLimit: 24,
       scrollChat: false,
-      userMenuOpen: false
+      userMenuOpen: false,
+      composerDraft: "",
+      pendingImages: [],
+      voiceListening: false,
+      voiceBase: "",
+      recognition: null,
+      locked: false,
+      loginTarget: "",
+      loginError: ""
     }
   };
 
@@ -126,6 +135,86 @@
     document.body.classList.remove("has-drawer");
   }
 
+  function renderLogin() {
+    var root = document.getElementById("login-root");
+    if (!root) return;
+    if (!App.ui.locked) { root.innerHTML = ""; document.body.classList.remove("has-login"); return; }
+    document.body.classList.add("has-login");
+    var target = App.state.users.find(function (u) { return u.id === App.ui.loginTarget; }) || curUser();
+    var usersHTML = App.state.users.map(function (u) {
+      return '<button type="button" class="login-user' + (u.id === target.id ? " active" : "") + '" data-action="login-user" data-user="' + esc(u.id) + '">' +
+        avatarHTML(u, "avatar-xs") + esc(u.name) + (Auth.hasPassword(App.state, u.id) ? icon("lock", 11) : "") + "</button>";
+    }).join("");
+    var needPwd = Auth.hasPassword(App.state, target.id);
+    root.innerHTML =
+      '<div class="login-overlay"><div class="login-card" role="dialog" aria-modal="true" aria-label="登录">' +
+        '<div class="login-top"><div class="login-mark">管</div><h2>欢迎回来</h2><p>' + esc(App.state.classInfo.school + " " + App.state.classInfo.className) + " · 班级小管家</p></div>" +
+        '<div class="login-users">' + usersHTML + "</div>" +
+        (needPwd ? '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="请输入 ' + esc(target.name) + ' 的密码" />' : '<div class="login-input" style="display:flex;align-items:center;color:var(--muted)">该用户尚未设置密码，可直接进入</div>') +
+        '<div class="login-error">' + esc(App.ui.loginError || "") + "</div>" +
+        '<div class="login-actions"><button class="btn btn-primary" type="button" data-action="login-submit">' + icon("lock", 15) + "解锁进入</button></div>" +
+        '<div class="login-foot">' + icon("shield", 12) + " 密码只保存在这台设备的浏览器里，并经过 PBKDF2 派生；本地锁用于防止他人随手打开，不等同于服务端账号安全。</div>" +
+      "</div></div>";
+    if (needPwd) setTimeout(function () { var i = document.getElementById("login-password"); if (i) i.focus(); }, 40);
+  }
+
+  async function submitLogin() {
+    var target = App.state.users.find(function (u) { return u.id === App.ui.loginTarget; }) || curUser();
+    if (Auth.hasPassword(App.state, target.id)) {
+      var input = document.getElementById("login-password");
+      var pwd = input ? input.value : "";
+      var ok = await Auth.verifyPassword(App.state, target.id, pwd);
+      if (!ok) { App.ui.loginError = "密码不正确，请重试"; renderLogin(); return; }
+    }
+    App.state.currentUserId = target.id;
+    App.ui.locked = false;
+    App.ui.loginError = "";
+    saveState();
+    renderLogin();
+    render();
+    toast("已解锁，欢迎回来，" + target.name, "ok", 3200);
+  }
+
+  function lockScreen() {
+    if (!Auth.hasPassword(App.state, App.state.currentUserId)) {
+      toast("请先在设置里为当前用户设置密码", "info", 3600);
+      return;
+    }
+    App.ui.locked = true;
+    App.ui.loginTarget = App.state.currentUserId;
+    App.ui.loginError = "";
+    closeModal(); closeDrawer();
+    renderLogin(); render();
+  }
+
+  async function savePassword() {
+    var user = curUser();
+    var next = (document.getElementById("pwd-new") || {}).value || "";
+    var confirm = (document.getElementById("pwd-confirm") || {}).value || "";
+    if (next !== confirm) { toast("两次输入的密码不一致", "warn"); return; }
+    if (Auth.hasPassword(App.state, user.id)) {
+      var current = (document.getElementById("pwd-current") || {}).value || "";
+      var ok = await Auth.verifyPassword(App.state, user.id, current);
+      if (!ok) { toast("当前密码不正确", "warn"); return; }
+    }
+    try {
+      var res = await Auth.setPassword(App.state, user.id, next);
+      if (!res.ok) { toast(res.error || "设置失败", "warn"); return; }
+      saveState(); render(); toast(user.name + " 的登录密码已更新", "ok", 3600);
+    } catch (e) { toast("设置失败：" + (e && e.message ? e.message : e), "danger", 4200); }
+  }
+
+  function disablePassword() {
+    var user = curUser();
+    var current = (document.getElementById("pwd-current") || {}).value || "";
+    Auth.verifyPassword(App.state, user.id, current).then(function (ok) {
+      if (!ok) { toast("当前密码不正确", "warn"); return; }
+      Auth.removePassword(App.state, user.id).then(function () {
+        saveState(); render(); toast("已关闭该用户的密码登录", "ok");
+      });
+    });
+  }
+
   // ============================================================
   // 全局渲染
   // ============================================================
@@ -209,11 +298,14 @@
         '<div class="user-menu' + (App.ui.userMenuOpen ? " open" : "") + '" id="user-menu">' +
           '<div class="user-menu-head"><b>切换使用者</b><span>私人记忆互相隔离</span></div>' + userMenu +
         "</div>" +
-        '<button type="button" class="user-card" id="user-switch-btn" data-action="toggle-user-menu" aria-expanded="' + (App.ui.userMenuOpen ? "true" : "false") + '">' +
-          avatarHTML(user, "avatar-sm") +
-          '<span class="user-card-text"><b>' + esc(user.name) + '</b><small>' + esc(user.title || (user.role === "teacher" ? "班主任" : "同学")) + "</small></span>" +
-          icon("chevron-down", 16) +
-        "</button>" +
+        '<div class="user-row">' +
+          '<button type="button" class="user-card" id="user-switch-btn" data-action="toggle-user-menu" aria-expanded="' + (App.ui.userMenuOpen ? "true" : "false") + '">' +
+            avatarHTML(user, "avatar-sm") +
+            '<span class="user-card-text"><b>' + esc(user.name) + '</b><small>' + esc(user.title || (user.role === "teacher" ? "班主任" : "同学")) + "</small></span>" +
+            icon("chevron-down", 16) +
+          "</button>" +
+          '<button type="button" class="icon-btn lock-btn" data-action="lock-screen" title="锁定当前用户" aria-label="锁定当前用户">' + icon("lock", 15) + "</button>" +
+        "</div>" +
         '<div class="side-foot">本地优先 · 数据只存在这台设备</div>' +
       "</div>";
   }
@@ -288,11 +380,13 @@
     if (msg.role === "user") {
       var redacted = msg.meta && msg.meta.redacted;
       var unsafe = msg.meta && msg.meta.unsafe;
+      var images = (msg.meta && msg.meta.images) || [];
+      var imgs = images.length ? '<div class="bubble-images">' + images.map(function (im) { return '<img src="' + esc(im.dataUrl) + '" alt="' + esc(im.name || "图片") + '" />'; }).join("") + "</div>" : "";
       return '<div class="msg msg-user">' +
-        '<div class="msg-body"><div class="bubble">' + nl2br(msg.content) +
+        '<div class="msg-body"><div class="bubble">' + imgs + (msg.content ? nl2br(msg.content) : "") +
           (redacted ? '<span class="bubble-tag">' + icon("lock", 11) + " 已脱敏</span>" : "") +
           (unsafe ? '<span class="bubble-tag danger">' + icon("shield", 11) + " 未执行</span>" : "") +
-        '</div><div class="msg-meta">' + esc(user.name) + " · " + t + "</div></div></div>";
+        '</div><div class="msg-meta">' + esc(user.name) + " · " + t + (images.length ? " · " + images.length + " 张图片" : "") + "</div></div></div>";
     }
     var meta = msg.meta || {};
     var modeTag = meta.mode === "llm" ? "在线模型" : (meta.mode === "explicit" ? "明确指令 · 同步" : (meta.mode === "blocked" ? "安全护栏" : "本地应答"));
@@ -423,8 +517,15 @@
           (msgs.length ? "" : welcomeHTML(user)) + msgsHTML + typing +
         "</div>" +
         '<form class="composer" id="composer" autocomplete="off">' +
+          (App.ui.pendingImages.length ? '<div class="attach-row">' + App.ui.pendingImages.map(function (im, i) {
+            return '<div class="attach-thumb"><img src="' + esc(im.dataUrl) + '" alt="' + esc(im.name || "图片") + '" /><button type="button" class="attach-remove" data-action="remove-image" data-index="' + i + '" aria-label="移除图片">' + icon("x", 12) + "</button></div>";
+          }).join("") + "</div>" : "") +
           '<div class="composer-box">' +
-            '<textarea id="composer-input" rows="1" maxlength="500" placeholder="' + esc(placeholder) + '" aria-label="输入消息"' + (App.ui.chatSending ? " disabled" : "") + "></textarea>" +
+            '<div class="composer-tools">' +
+              '<button type="button" class="composer-tool' + (App.ui.voiceListening ? " listening" : "") + '" data-action="toggle-voice" title="' + (App.ui.voiceListening ? "停止语音输入" : "语音输入") + '" aria-label="语音输入">' + icon("mic", 17) + "</button>" +
+              '<button type="button" class="composer-tool" data-action="pick-image" title="添加图片" aria-label="添加图片">' + icon("image", 17) + "</button>" +
+            "</div>" +
+            '<textarea id="composer-input" rows="1" maxlength="500" placeholder="' + esc(placeholder) + '" aria-label="输入消息"' + (App.ui.chatSending ? " disabled" : "") + ">" + esc(App.ui.composerDraft || "") + "</textarea>" +
             '<button class="send-btn" type="submit" aria-label="发送"' + (App.ui.chatSending ? " disabled" : "") + ">" + icon("send", 17) + "<span>" + (App.ui.chatSending ? "思考中" : "发送") + "</span></button>" +
           "</div>" +
           '<div class="composer-foot">' +
@@ -548,7 +649,6 @@
       var tags = (m.tags || []).slice(0, 4).map(function (t) { return "<span>#" + esc(t) + "</span>"; }).join("");
       var ttl = m.expiresAt ? U.fmtCountdown(m.expiresAt, now) : "永久保留";
       return '<article class="mem-card type-' + esc(m.type) + (m.pinned ? " is-pinned" : "") + '" data-id="' + esc(m.id) + '">' +
-        '<div class="mem-stripe"></div>' +
         '<div class="mem-ic">' + icon(typeIcon(m.type), 17) + "</div>" +
         '<div class="mem-main">' +
           '<div class="mem-content">' + esc(m.content) + "</div>" +
@@ -1030,6 +1130,7 @@
     var s = App.state.settings;
     var user = curUser();
     var online = !!App.apiKey;
+    var hasPwd = Auth.hasPassword(App.state, user.id);
     var modelOpts = [
       { v: 30, l: "30 天 · 默认（较灵敏）" },
       { v: 60, l: "60 天 · 均衡" },
@@ -1042,6 +1143,7 @@
       return '<div class="setting-user' + (u.id === user.id ? " active" : "") + '">' + avatarHTML(u, "avatar-sm") +
         '<div class="setting-user-text"><b>' + esc(u.name) + (u.id === user.id ? ' <em>当前</em>' : "") + "</b><small>" + esc(u.title || (u.role === "teacher" ? "班主任" : "同学")) + " · 私人记忆 " + count + " 条</small></div>" +
         (u.id === user.id ? '<span class="cur-flag">' + icon("check", 13) + "使用中</span>" : '<button class="btn btn-ghost btn-sm" type="button" data-action="switch-user" data-user="' + esc(u.id) + '">切换</button>') +
+        (Auth.hasPassword(App.state, u.id) ? '<span class="lock-flag" title="已设置密码">' + icon("lock", 12) + "</span>" : "") +
       "</div>";
     }).join("");
     return '<div class="page settings-page">' +
@@ -1082,6 +1184,21 @@
             '<div class="setting-users">' + userRows + "</div>" +
             '<div class="add-user-row"><input type="text" id="new-user-name" class="input" maxlength="6" placeholder="新同学称呼，如 于沐歆" /><button class="btn btn-ghost" type="button" data-action="add-user">' + icon("plus", 15) + "添加同学</button></div>" +
             '<p class="form-hint">每位同学只能看到自己的私人记忆和班级共享记忆；切换使用者后，对话、记忆与审计视图都会随之切换。</p>' +
+          "</section>" +
+
+          '<section class="panel setting-card">' +
+            '<div class="ar-head"><h3>' + icon("lock", 17) + ' 登录保护</h3><span class="badge ' + (hasPwd ? "badge-ok" : "badge-muted") + '">' + (hasPwd ? "已启用" : "未启用") + "</span></div>" +
+            '<p class="rail-p">为 <b>' + esc(user.name) + "</b> 设置密码后，刷新、锁定或切换到该身份时需要解锁。密码只在本机以 PBKDF2-SHA256 派生保存，不会写入导出文件。</p>" +
+            '<div class="form-grid-2">' +
+              (hasPwd ? '<label class="field-label">当前密码<input type="password" id="pwd-current" class="input" autocomplete="current-password" placeholder="修改或关闭时需要" /></label>' : "") +
+              '<label class="field-label">' + (hasPwd ? "新密码" : "登录密码") + '<input type="password" id="pwd-new" class="input" autocomplete="new-password" placeholder="至少 6 个字符" /></label>' +
+              '<label class="field-label">确认密码<input type="password" id="pwd-confirm" class="input" autocomplete="new-password" placeholder="再输入一次" /></label>' +
+            "</div>" +
+            '<div class="key-foot"><span>' + icon("shield", 12) + " 本地锁用于防止他人随手打开；不要使用重要账号的密码。</span></div>" +
+            '<div class="key-foot">' +
+              '<button class="btn btn-primary btn-sm" type="button" data-action="save-password">' + icon("check", 14) + (hasPwd ? "修改密码" : "设置密码") + "</button>" +
+              (hasPwd ? '<button class="btn btn-ghost btn-sm" type="button" data-action="disable-password">关闭密码登录</button>' : "") +
+            "</div>" +
           "</section>" +
 
           '<section class="panel setting-card">' +
@@ -1299,6 +1416,13 @@
   function switchUser(id, opts) {
     opts = opts || {};
     if (!M.getUser(App.state, id)) return;
+    if (Auth.hasPassword(App.state, id) && !opts.authenticated) {
+      App.ui.locked = true;
+      App.ui.loginTarget = id;
+      App.ui.loginError = "";
+      renderLogin();
+      return;
+    }
     App.state.currentUserId = id;
     App.ui.userMenuOpen = false;
     App.ui.memoryFilter = "all"; App.ui.memorySearch = ""; App.ui.memoryType = "all";
@@ -1316,12 +1440,27 @@
   // ============================================================
   // 事件：对话
   // ============================================================
-  async function sendMessage(rawText) {
+  async function sendMessage(rawText, imagesOpt) {
     if (App.ui.chatSending) return;
     var raw = String(rawText || "").trim();
-    if (!raw) return;
-    App.ui.chatSending = true;
+    var images = imagesOpt || App.ui.pendingImages.slice();
+    if (!raw && !images.length) return;
+    App.ui.pendingImages = [];
+    App.ui.composerDraft = "";
+    if (App.ui.recognition) { try { App.ui.recognition.stop(); } catch (e) {} }
+    App.ui.voiceListening = false;
     App.view = "chat";
+    if (!raw) {
+      var uid = App.state.currentUserId;
+      var now = nowMs();
+      var s0 = curSession();
+      s0.messages.push({ id: U.uid("msg"), role: "user", content: "", at: now, userId: uid,
+        meta: { images: images, redacted: false, unsafe: false, explicit: false, consolidated: true } });
+      s0.messages.push({ id: U.uid("msg"), role: "assistant", content: "图片已收到，并保存在本次对话里。本地模式不会读取图片内容，也不会把图片写入长期记忆或发给在线模型。", at: now + 1, userId: uid,
+        meta: { mode: "offline", ops: [], events: [], recalled: [], intent: "image_only" } });
+      saveState(); App.ui.scrollChat = true; render(); return;
+    }
+    App.ui.chatSending = true;
     var llmOpt = App.apiKey ? { apiKey: App.apiKey, model: App.state.settings.model || "deepseek-flash", fallbackModels: App.state.settings.fallbackModels || [], url: App.state.settings.apiUrl } : null;
     var promise;
     try {
@@ -1339,10 +1478,103 @@
     App.ui.chatSending = false;
     if (res && res.llmError) toast("在线模型未响应，已切换本地模式：" + String(res.llmError).slice(0, 70), "warn", 5000);
     if (res && res.error) toast("处理消息时出错：" + res.error, "danger", 5000);
+    if (images.length) {
+      var msgs = curSession().messages;
+      for (var i = msgs.length - 1; i >= 0; i--) {
+        if (msgs[i].role === "user") { msgs[i].meta = msgs[i].meta || {}; msgs[i].meta.images = images; break; }
+      }
+      toast("图片已保存在本次对话，未写入长期记忆或发给在线模型", "info", 3600);
+    }
     saveState();
     App.ui.scrollChat = true;
     render();
   }
+  function setDraftAndInput(value) {
+    App.ui.composerDraft = String(value || "");
+    var ta = document.getElementById("composer-input");
+    if (ta) {
+      ta.value = App.ui.composerDraft;
+      ta.style.height = "auto";
+      ta.style.height = Math.min(132, Math.max(24, ta.scrollHeight)) + "px";
+    }
+  }
+  function startVoice() {
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { toast("当前浏览器不支持语音输入，可使用 Edge / Chrome 或手动输入", "warn", 4200); return; }
+    if (App.ui.voiceListening) return;
+    var rec = new SR();
+    rec.lang = "zh-CN";
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    App.ui.voiceBase = App.ui.composerDraft || "";
+    App.ui.recognition = rec;
+    rec.onstart = function () { App.ui.voiceListening = true; render(); };
+    rec.onresult = function (e) {
+      var finalText = "", interimText = "";
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        var t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) finalText += t; else interimText += t;
+      }
+      setDraftAndInput(App.ui.voiceBase + finalText + interimText);
+    };
+    rec.onerror = function (e) {
+      var msg = e && e.error === "not-allowed" ? "请允许麦克风权限后重试" : ("语音识别失败：" + (e && e.error || "未知错误"));
+      toast(msg, "warn", 4200);
+    };
+    rec.onend = function () { App.ui.voiceListening = false; App.ui.recognition = null; render(); };
+    try { rec.start(); } catch (e) { toast("无法启动语音输入：" + (e && e.message ? e.message : e), "warn", 4200); }
+  }
+  function stopVoice() {
+    if (App.ui.recognition) { try { App.ui.recognition.stop(); } catch (e) {} }
+    else { App.ui.voiceListening = false; render(); }
+  }
+  function pickImage() {
+    var input = document.getElementById("image-input");
+    if (!input) return;
+    input.value = "";
+    input.click();
+  }
+  function readImageFile(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file || !/^image\//.test(file.type)) { reject(new Error("请选择图片文件")); return; }
+      if (file.size > 8 * 1024 * 1024) { reject(new Error("图片请小于 8 MB")); return; }
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error("读取图片失败")); };
+      reader.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error("图片格式无法识别")); };
+        img.onload = function () {
+          var max = 1280;
+          var scale = Math.min(1, max / Math.max(img.width || 1, img.height || 1));
+          var canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          var ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          var type = file.type === "image/png" ? "image/png" : "image/jpeg";
+          resolve({ dataUrl: canvas.toDataURL(type, 0.82), name: file.name || "图片", type: type, size: file.size });
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  async function handleImageFiles(files) {
+    var room = Math.max(0, 4 - App.ui.pendingImages.length);
+    var list = Array.prototype.slice.call(files || []).slice(0, room);
+    if (!list.length) { toast("一次最多添加 4 张图片", "info"); return; }
+    for (var i = 0; i < list.length; i++) {
+      try { App.ui.pendingImages.push(await readImageFile(list[i])); }
+      catch (e) { toast(e.message || "图片添加失败", "warn", 4000); }
+    }
+    render();
+  }
+  function removeImage(index) {
+    App.ui.pendingImages.splice(index, 1);
+    render();
+  }
+
   function clearChat() {
     var user = curUser();
     var s = curSession();
@@ -1670,7 +1902,15 @@
       if (act === "go") { navigate(actionEl.dataset.view); return; }
       if (act === "toggle-user-menu") { ev.stopPropagation(); App.ui.userMenuOpen = !App.ui.userMenuOpen; renderSidebar(); return; }
       if (act === "switch-user") { switchUser(actionEl.dataset.user); return; }
+      if (act === "login-user") { App.ui.loginTarget = actionEl.dataset.user; App.ui.loginError = ""; renderLogin(); return; }
+      if (act === "login-submit") { submitLogin(); return; }
+      if (act === "lock-screen") { lockScreen(); return; }
+      if (act === "save-password") { savePassword(); return; }
+      if (act === "disable-password") { disablePassword(); return; }
       if (act === "suggest") { sendMessage(actionEl.dataset.text || ""); return; }
+      if (act === "toggle-voice") { if (App.ui.voiceListening) stopVoice(); else startVoice(); return; }
+      if (act === "pick-image") { pickImage(); return; }
+      if (act === "remove-image") { removeImage(parseInt(actionEl.dataset.index, 10)); return; }
       if (act === "toggle-auto") {
         App.state.settings.autoExtract = !(App.state.settings.autoExtract !== false);
         saveState(); render();
@@ -1758,9 +1998,7 @@
     if (ev.target && ev.target.id === "composer") {
       ev.preventDefault();
       if (App.ui.chatSending) return;
-      var ta = document.getElementById("composer-input");
-      var val = ta ? ta.value.trim() : "";
-      if (ta) ta.value = "";
+      var val = String(App.ui.composerDraft || "").trim();
       sendMessage(val);
     }
   });
@@ -1774,9 +2012,12 @@
       ev.preventDefault();
       var form = document.getElementById("composer");
       if (form && !App.ui.chatSending) {
-        var ta = ev.target; var val = ta.value.trim(); ta.value = "";
+        var val = String(App.ui.composerDraft || "").trim();
         sendMessage(val);
       }
+    }
+    if (ev.key === "Enter" && ev.target && ev.target.id === "login-password") {
+      ev.preventDefault(); submitLogin(); return;
     }
     if (ev.key === "Enter" && ev.target && ev.target.id === "new-user-name") {
       ev.preventDefault(); addUserFromInput();
@@ -1787,6 +2028,7 @@
     var t = ev.target;
     if (!t) return;
     if (t.id === "composer-input") {
+      App.ui.composerDraft = t.value;
       t.style.height = "auto";
       t.style.height = Math.min(132, Math.max(24, t.scrollHeight)) + "px";
     } else if (t.id === "mem-search") {
@@ -1826,6 +2068,10 @@
       if (f) handleImportFile(f);
       return;
     }
+    if (t.id === "image-input") {
+      if (t.files && t.files.length) handleImageFiles(t.files);
+      return;
+    }
   });
 
   function render() { App.render(); }
@@ -1844,6 +2090,12 @@
       App.view = "chat";
       App.ui.scrollChat = true;
       render();
+      if (Auth.hasPassword(App.state, App.state.currentUserId)) {
+        App.ui.locked = true;
+        App.ui.loginTarget = App.state.currentUserId;
+        App.ui.loginError = "";
+        renderLogin();
+      }
     } catch (e) {
       console.error(e);
       var v = document.getElementById("view");

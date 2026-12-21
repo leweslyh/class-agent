@@ -87,12 +87,14 @@
   }
 
   function exportPayload(state) {
+    var clean = Util.clone(state);
+    delete clean.credentials;
     return {
       app: "班级小管家智能体",
       schema: 1,
       exportedAt: new Date().toISOString(),
-      note: "导出内容已不含 API Key；所有记忆内容在写入前均已脱敏。",
-      state: Util.clone(state)
+      note: "导出内容已不含 API Key 与用户密码凭据；所有记忆内容在写入前均已脱敏。",
+      state: clean
     };
   }
 
@@ -102,6 +104,7 @@
     var raw = parsed && parsed.state ? parsed.state : parsed;
     var state = normalizeState(raw);
     if (!state) return { ok: false, error: "文件结构不符合班级小管家数据格式（缺少 users / classInfo / memories）。" };
+    delete state.credentials; // 密码凭据不随导入恢复
     // 班级档案与用户资料也属于可信底座，导入前同样做隐私扫描
     var classScan = Privacy.scanObject(state.classInfo);
     if (classScan.hasSensitive) {

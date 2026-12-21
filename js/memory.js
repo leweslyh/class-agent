@@ -2060,6 +2060,7 @@
       if (c.userId === userId) removed.consolidations += 1; else keptCon.push(c);
     });
     state.consolidations = keptCon;
+    if (state.credentials) delete state.credentials[userId];
 
     var keptAudit = [];
     (state.audit || []).forEach(function (e) {

@@ -12,6 +12,7 @@ const Memory = require("../js/memory.js");
 const Responder = require("../js/responder.js");
 const LLM = require("../js/llm.js");
 const Agent = require("../js/agent.js");
+const Auth = require("../js/auth.js");
 const Store = require("../js/store.js");
 
 const NOW = new Date(2026, 11, 21, 10, 0, 0).getTime(); // 2026-12-21 周一 10:00 本地时间
@@ -793,4 +794,42 @@ test("数据导入：逐条过隐私与安全闸门，跳过 PII、投毒、越�
   // 无效文件
   assert.equal(Store.importPayload("not json").ok, false);
   assert.equal(Store.importPayload(JSON.stringify({ hello: 1 })).ok, false);
+});
+
+// ============================================================
+// 12. 本地密码登录
+// ============================================================
+test("本地密码登录：PBKDF2 派生、正确/错误密码、弱密码、导出与被遗忘权清理", async () => {
+  const s = fresh();
+  assert.equal(Auth.hasPassword(s, "u_jihousheng"), false);
+  const set = await Auth.setPassword(s, "u_jihousheng", "class12345");
+  assert.equal(set.ok, true);
+  assert.equal(Auth.hasPassword(s, "u_jihousheng"), true);
+  const rec = s.credentials.u_jihousheng;
+  assert.equal(rec.iterations, 120000);
+  assert.equal(rec.hash.length, 64);
+  assert.equal(JSON.stringify(rec).includes("class12345"), false, "凭据不能包含明文密码");
+  assert.equal(await Auth.verifyPassword(s, "u_jihousheng", "class12345"), true);
+  assert.equal(await Auth.verifyPassword(s, "u_jihousheng", "wrongpass"), false);
+  const weak = await Auth.setPassword(s, "u_jihousheng", "123");
+  assert.equal(weak.ok, false);
+  assert.match(weak.error, /6—64/);
+  // 导出与导入都不携带密码凭据
+  const payload = Store.exportPayload(s);
+  assert.equal(payload.state.credentials, undefined);
+  const imported = Store.importPayload(JSON.stringify(payload));
+  assert.equal(imported.ok, true);
+  assert.equal(imported.state.credentials, undefined);
+  // 修改密码后旧密码失效
+  const changed = await Auth.setPassword(s, "u_jihousheng", "newpass123");
+  assert.equal(changed.ok, true);
+  assert.equal(await Auth.verifyPassword(s, "u_jihousheng", "class12345"), false);
+  assert.equal(await Auth.verifyPassword(s, "u_jihousheng", "newpass123"), true);
+  // 被遗忘权与关闭登录会移除凭据
+  const wiped = fresh();
+  await Auth.setPassword(wiped, "u_jihousheng", "wiped12345");
+  Memory.wipeUserData(wiped, "u_jihousheng", { now: NOW });
+  assert.equal(Auth.hasPassword(wiped, "u_jihousheng"), false);
+  await Auth.removePassword(s, "u_jihousheng");
+  assert.equal(Auth.hasPassword(s, "u_jihousheng"), false);
 });
