@@ -19,6 +19,7 @@
     state: null,
     view: "chat",
     apiKey: "",
+    device: null,
     ui: {
       chatSending: false,
       memoryFilter: "all",
@@ -2245,8 +2246,33 @@
   // ============================================================
   // 启动
   // ============================================================
+  // 设备自动识别：给 body 打标记供 CSS 适配；窗口尺寸/横竖屏变化时防抖刷新
+  var deviceTimer = null;
+  function applyDeviceMode() {
+    var d = U.detectDevice();
+    App.device = d;
+    var cls = document.body.classList;
+    cls.remove("device-mobile", "device-tablet", "device-desktop", "input-touch");
+    cls.add(d.isMobile ? "device-mobile" : (d.isTablet ? "device-tablet" : "device-desktop"));
+    if (d.hasTouch) cls.add("input-touch");
+    return d;
+  }
+  function onViewportChange() {
+    if (deviceTimer) clearTimeout(deviceTimer);
+    deviceTimer = setTimeout(function () {
+      var prev = App.device && App.device.mode;
+      var nowMode = applyDeviceMode().mode;
+      if (prev !== nowMode) render(); // 跨档（手机/平板/桌面）时重排视图
+    }, 150);
+  }
+
   function boot() {
     try {
+      applyDeviceMode();
+      if (typeof window !== "undefined" && window.addEventListener) {
+        window.addEventListener("resize", onViewportChange);
+        window.addEventListener("orientationchange", onViewportChange);
+      }
       App.state = Store.load();
       if (Store.lastLoadRestored()) {
         // 数据损坏已重建：提示用户，并保留原始副本供手动恢复（localStorage 键 class_keeper_state_v1_broken）

@@ -836,6 +836,22 @@ test("本地密码登录：PBKDF2 派生、正确/错误密码、弱密码、导
   assert.equal(Auth.hasPassword(s, "u_jihousheng"), false);
 });
 
+test("设备自动识别：手机横竖屏 / iPad / 桌面 / 窄窗桌面都能正确判定", () => {
+  const phone = Util.detectDevice({ innerWidth: 390, userAgent: "Mozilla/5.0 (iPhone)", maxTouchPoints: 5 });
+  const phoneLand = Util.detectDevice({ innerWidth: 844, userAgent: "Mozilla/5.0 (iPhone)", maxTouchPoints: 5 });
+  const ipad = Util.detectDevice({ innerWidth: 820, userAgent: "Mozilla/5.0 (iPad)", maxTouchPoints: 5 });
+  const desktop = Util.detectDevice({ innerWidth: 1440, userAgent: "Mozilla/5.0 (Windows NT 10.0)", maxTouchPoints: 0 });
+  const narrowDesktop = Util.detectDevice({ innerWidth: 800, userAgent: "Mozilla/5.0 (Windows NT 10.0)", maxTouchPoints: 0 });
+  assert.equal(phone.mode, "mobile");
+  assert.equal(phone.isMobile, true);
+  assert.equal(phone.hasTouch, true);
+  assert.equal(phoneLand.mode, "mobile", "手机横屏仍应判为手机");
+  assert.equal(ipad.mode, "tablet", "iPad 应判为平板");
+  assert.equal(desktop.mode, "desktop");
+  assert.equal(desktop.isDesktop, true);
+  assert.equal(narrowDesktop.mode, "tablet", "桌面窄窗按可用宽度降级为平板布局");
+});
+
 test("预设使用者初始密码统一为 123456，且可各自改密", async () => {
   const s = fresh();
   const ids = ["u_jihousheng", "u_liranzhi", "u_guyifan", "u_liuyuanhe"];

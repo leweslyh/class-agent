@@ -197,6 +197,40 @@
     return (arr || []).filter(function (x) { return x != null && String(x).trim() !== ""; });
   }
 
+  /* 设备识别：综合视口宽度、触摸能力与 UA，判定 mobile / tablet / desktop。
+   * env 可注入 {innerWidth, innerHeight, maxTouchPoints, userAgent, ontouchstart}，便于测试；
+   * 不传时读取浏览器全局。返回对象含 mode 与若干布尔标志。 */
+  function detectDevice(env) {
+    env = env || {};
+    var width = env.innerWidth != null ? env.innerWidth
+      : (typeof window !== "undefined" ? window.innerWidth : 1280);
+    var ua = String(env.userAgent != null ? env.userAgent
+      : (typeof navigator !== "undefined" ? navigator.userAgent : ""));
+    var touchPoints = env.maxTouchPoints != null ? env.maxTouchPoints
+      : (typeof navigator !== "undefined" ? (navigator.maxTouchPoints || 0) : 0);
+    var hasTouch = !!(env.ontouchstart != null ? env.ontouchstart
+      : (typeof window !== "undefined" && ("ontouchstart" in window))) || touchPoints > 0;
+    var uaTablet = /iPad|Tablet|PlayBook|Silk/i.test(ua) && !/Mobile/i.test(ua);
+    var uaMobile = /Android|iPhone|iPod|Mobile|Windows Phone|BlackBerry|Opera Mini/i.test(ua) && !uaTablet;
+
+    var mode;
+    if (uaTablet && width <= 1180) mode = "tablet";
+    else if (uaMobile && width <= 900) mode = "mobile";
+    else if (width <= 620) mode = "mobile";
+    else if (width <= 1024) mode = "tablet";
+    else mode = "desktop";
+
+    return {
+      mode: mode,
+      width: width,
+      isMobile: mode === "mobile",
+      isTablet: mode === "tablet",
+      isDesktop: mode === "desktop",
+      hasTouch: hasTouch,
+      uaMobile: uaMobile
+    };
+  }
+
   return {
     DAY: DAY, esc: esc, confirmText: confirmText, safeColor: safeColor, uid: uid, clone: clone, pad2: pad2,
     startOfDay: startOfDay, endOfDay: endOfDay, addDays: addDays, daysBetween: daysBetween,
@@ -204,6 +238,7 @@
     fmtDate: fmtDate, fmtDateTime: fmtDateTime, fmtClock: fmtClock, fmtRelative: fmtRelative, fmtCountdown: fmtCountdown,
     normalizeText: normalizeText, normalizeContent: normalizeContent, normalizeForMatch: normalizeForMatch,
     tokenize: tokenize, overlapScore: overlapScore, hash: hash,
-    parseJsonSafe: parseJsonSafe, escapeRegExp: escapeRegExp, padList: padList
+    parseJsonSafe: parseJsonSafe, escapeRegExp: escapeRegExp, padList: padList,
+    detectDevice: detectDevice
   };
 });

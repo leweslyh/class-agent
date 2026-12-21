@@ -1144,6 +1144,28 @@ a { color: var(--jade); }
   .stat-grid { grid-template-columns: 1fr 1fr; }
   .hero-stats { gap: 12px; flex-wrap: wrap; }
 }
+/* ---------- JS 设备识别适配（body 上的 device-* / input-touch 类） ----------
+ * 与上面的宽度媒体查询协同：媒体查询负责尺寸排版，这里负责输入方式与设备档位的体验增强。 */
+body.device-mobile .btn,
+body.device-tablet .btn { min-height: 40px; }
+body.device-mobile .nav-item,
+body.device-tablet .nav-item { min-height: 40px; }
+body.input-touch button,
+body.input-touch .nav-item,
+body.input-touch [data-action] { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+/* 触屏设备没有真实 hover，去掉粘滞悬停背景，避免点击后高亮不消失 */
+body.input-touch .btn:hover,
+body.input-touch .nav-item:hover,
+body.input-touch .mem-card:hover { transform: none; }
+/* 手机端：确保输入控件不被缩放（iOS 自动放大输入框），并给底部留出安全区 */
+body.device-mobile .login-input,
+body.device-mobile .input,
+body.device-mobile textarea { font-size: 16px; }
+body.device-mobile .view { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+body.device-mobile .toast-root { bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+/* 桌面端：保留紧凑布局与悬停反馈 */
+body.device-desktop .chat-panel { min-height: 610px; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
