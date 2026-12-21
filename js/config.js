@@ -9,19 +9,55 @@
   "use strict";
 
   var DEFAULT_CLASS_INFO = {
-    school: "阳光小学",
-    className: "五年级（2）班",
-    shortName: "五（2）班",
+    school: "五一小学",
+    className: "五年级X班",
+    shortName: "五X班",
     slogan: "快乐学习，天天向上",
     motto: "今日事今日毕，每天进步一点点",
-    classSize: "42 人（男生 22 人，女生 20 人）",
-    classroom: "教学楼三楼 305 教室",
+    classSize: "34 人（示例教学班）",
+    classroom: "教学楼三楼 X05 教室",
     established: "2024 年 9 月",
-    teacher: "王老师（班主任，教语文）",
+    teacher: "刘远贺（班主任，教语文）",
     teacherOffice: "教学楼三楼 302 办公室",
     teacherOfficeHours: "周二、周四午休 12:40—13:10",
     channel: "班级事务在教室后墙“班级公告栏”和班级群同步发布；成绩和个人评语只单独发给家长，不在群里公布。",
     theme: "本月班级主题是“专注与友善”，全班共读《草房子》，优秀读书卡贴在教室后墙“成长园地”。",
+    students: [
+      { no: 1, name: "谷一凡", identity: "班长" },
+      { no: 2, name: "刘恒瑞", identity: "副班长" },
+      { no: 3, name: "黎知然", identity: "学习委员" },
+      { no: 4, name: "赵梓汐", identity: "劳动委员" },
+      { no: 5, name: "李念忱", identity: "体育委员" },
+      { no: 6, name: "张仁曦", identity: "生活委员" },
+      { no: 7, name: "吕梓萱", identity: "文艺委员" },
+      { no: 8, name: "陈知恒", identity: "语文课代表" },
+      { no: 9, name: "季侯笙", identity: "数学课代表" },
+      { no: 10, name: "陈熠桐", identity: "英语课代表" },
+      { no: 11, name: "张浩辰", identity: "科学课代表" },
+      { no: 12, name: "李圣欣", identity: "图书管理员" },
+      { no: 13, name: "刘景浩", identity: "值日生" },
+      { no: 14, name: "王知行", identity: "值日生" },
+      { no: 15, name: "王清瑶", identity: "值日生" },
+      { no: 16, name: "马米阳", identity: "值日生" },
+      { no: 17, name: "孙卓平", identity: "值日生" },
+      { no: 18, name: "李圣悦", identity: "值日生" },
+      { no: 19, name: "冯跃哲", identity: "值日生" },
+      { no: 20, name: "谢宗宸", identity: "值日生" },
+      { no: 21, name: "尹一涵", identity: "值日生" },
+      { no: 22, name: "高碧苒", identity: "值日生" },
+      { no: 23, name: "王奕轩", identity: "学生" },
+      { no: 24, name: "徐鹿舟", identity: "学生" },
+      { no: 25, name: "张梓岳", identity: "学生" },
+      { no: 26, name: "顾天烨", identity: "学生" },
+      { no: 27, name: "李维岳", identity: "学生" },
+      { no: 28, name: "于沐歆", identity: "学生" },
+      { no: 29, name: "刘书寰", identity: "学生" },
+      { no: 30, name: "刘程玥", identity: "学生" },
+      { no: 31, name: "宗子越", identity: "学生" },
+      { no: 32, name: "李雨桐", identity: "学生" },
+      { no: 33, name: "于睿楠", identity: "学生" },
+      { no: 34, name: "崔浩杨", identity: "学生" }
+    ],
     routine: [
       { time: "07:50", event: "到校" },
       { time: "08:00—08:20", event: "早读" },
@@ -57,37 +93,37 @@
     },
     duty: {
       days: [
-        { day: "周一", students: ["小红", "小明"] },
-        { day: "周二", students: ["小刚", "小丽"] },
-        { day: "周三", students: ["小华", "小美"] },
-        { day: "周四", students: ["小强", "小芳"] },
-        { day: "周五", students: ["小杰", "小雨"] }
+        { day: "周一", students: ["刘景浩", "王知行"] },
+        { day: "周二", students: ["王清瑶", "马米阳"] },
+        { day: "周三", students: ["孙卓平", "李圣悦"] },
+        { day: "周四", students: ["冯跃哲", "谢宗宸"] },
+        { day: "周五", students: ["尹一涵", "高碧苒"] }
       ],
       rule: "按学号顺序轮流，每天 2 人，一周轮换一次。第一人擦黑板、整理讲台；第二人扫地、倒垃圾，并负责关灯、关窗、关投影。值日生 16:00 开始，16:30 前完成并请班主任检查。"
     },
     monitors: [
-      { role: "班长", name: "小华", duty: "统领班务，早读领读，老师不在时维持纪律" },
-      { role: "副班长", name: "小芳", duty: "协助班长，负责点名与请假登记" },
-      { role: "学习委员", name: "小美", duty: "统计各科作业，组织“一帮一”学习互助" },
-      { role: "劳动委员", name: "小强", duty: "安排值日检查，管理清洁工具" },
-      { role: "体育委员", name: "小杰", duty: "整队、领操，管理体育器材" },
-      { role: "生活委员", name: "小雨", duty: "管理班费与饮水，维持午餐秩序" },
-      { role: "文艺委员", name: "小丽", duty: "组织班会节目，负责黑板报" },
-      { role: "语文课代表", name: "小红", duty: "早读前收齐语文作业并登记" },
-      { role: "数学课代表", name: "小明", duty: "早读前收齐数学作业并登记缺交名单" },
-      { role: "英语课代表", name: "小刚", duty: "收齐英语作业，带领早读英语" },
-      { role: "科学课代表", name: "小美", duty: "收发科学学具，协助实验课准备（兼）" },
-      { role: "图书管理员", name: "小芳", duty: "图书角借阅登记与整理（兼）" }
+      { role: "班长", name: "谷一凡", duty: "统领班务，早读领读，老师不在时维持纪律" },
+      { role: "副班长", name: "刘恒瑞", duty: "协助班长，负责点名与请假登记" },
+      { role: "学习委员", name: "黎知然", duty: "统计各科作业，组织“一帮一”学习互助" },
+      { role: "劳动委员", name: "赵梓汐", duty: "安排值日检查，管理清洁工具" },
+      { role: "体育委员", name: "李念忱", duty: "整队、领操，管理体育器材" },
+      { role: "生活委员", name: "张仁曦", duty: "管理班费与饮水，维持午餐秩序" },
+      { role: "文艺委员", name: "吕梓萱", duty: "组织班会节目，负责黑板报" },
+      { role: "语文课代表", name: "陈知恒", duty: "早读前收齐语文作业并登记" },
+      { role: "数学课代表", name: "季侯笙", duty: "早读前收齐数学作业并登记缺交名单" },
+      { role: "英语课代表", name: "陈熠桐", duty: "收齐英语作业，带领早读英语" },
+      { role: "科学课代表", name: "张浩辰", duty: "收发科学学具，协助实验课准备" },
+      { role: "图书管理员", name: "李圣欣", duty: "图书角借阅登记与整理" }
     ],
     teachers: [
-      { subject: "语文", name: "王老师", note: "班主任；三楼 302 办公室；周二、周四午休 12:40—13:10 答疑" },
-      { subject: "数学", name: "李老师", note: "二楼 208 办公室；周三午休 12:40—13:10 答疑" },
-      { subject: "英语", name: "张老师", note: "三楼 306 办公室；周一、周三午休答疑" },
-      { subject: "科学", name: "赵老师", note: "实验楼二楼 205 办公室；周五午休答疑" },
-      { subject: "音乐", name: "陈老师", note: "艺术楼一楼 101 音乐教室" },
-      { subject: "美术", name: "刘老师", note: "艺术楼二楼 203 美术教室" },
-      { subject: "信息技术", name: "周老师", note: "科技楼三楼计算机房" },
-      { subject: "体育", name: "孙老师", note: "体育组办公室（操场东侧）" }
+      { subject: "语文", name: "刘远贺", note: "班主任；三楼 302 办公室；周二、周四午休 12:40—13:10 答疑" },
+      { subject: "数学", name: "秦姗", note: "二楼 208 办公室；周三午休 12:40—13:10 答疑" },
+      { subject: "英语", name: "柳芮", note: "三楼 306 办公室；周一、周三午休答疑" },
+      { subject: "科学", name: "宋智星", note: "实验楼二楼 205 办公室；周五午休答疑" },
+      { subject: "音乐", name: "许清越", note: "艺术楼一楼 101 音乐教室" },
+      { subject: "美术", name: "何知微", note: "艺术楼二楼 203 美术教室" },
+      { subject: "信息技术", name: "沈亦然", note: "科技楼三楼计算机房" },
+      { subject: "体育", name: "张博", note: "体育组办公室（操场东侧）" }
     ],
     rules: [
       "上课铃响前回到座位，课本和文具准备好。",
@@ -99,22 +135,22 @@
     ],
     notices: [
       { id: "n1", tag: "家长会", title: "下周二 16:00 家长会", detail: "下周二下午 16:00 在本班教室召开家长会，请提醒家长准时参加，并带一支笔。" },
-      { id: "n2", tag: "科学", title: "本周五前交科学小论文", detail: "本周五放学前把科学小论文交给科学课代表小美，每人一份，A4 纸手写或打印均可。" },
+      { id: "n2", tag: "科学", title: "本周五前交科学小论文", detail: "本周五放学前把科学小论文交给科学课代表张浩辰，每人一份，A4 纸手写或打印均可。" },
       { id: "n3", tag: "升旗", title: "下周一升旗仪式", detail: "下周一 7:40 在操场举行升旗仪式，穿校服、戴红领巾，7:35 前到班级队伍集合。" },
       { id: "n4", tag: "体育", title: "本周四跳绳测试", detail: "本周四体育课进行一分钟跳绳测试，请带好跳绳，穿运动鞋。" },
-      { id: "n5", tag: "图书", title: "本周三前归还班级图书", detail: "本周三前把借阅的班级图书归还到图书角，由图书管理员小芳登记。" }
+      { id: "n5", tag: "图书", title: "本周三前归还班级图书", detail: "本周三前把借阅的班级图书归还到图书角，由图书管理员李圣欣登记。" }
     ],
     events: [
       { id: "e1", title: "下周三秋游", when: "下周三 07:40 集合", detail: "学校南门集合，7:40 准时发车；自带午餐和温水，穿运动鞋；下午 15:30 返校。" },
       { id: "e2", title: "下周五读书分享会", when: "下周五第六节课 14:30—15:10", detail: "在教室举行《草房子》读书分享会，每人准备 3 分钟发言，带好读书卡。" },
       { id: "e3", title: "科学小论文评比", when: "本月截止", detail: "优秀科学小论文贴在教室后墙“科学角”，作者在班会课上分享选题思路。" },
-      { id: "e4", title: "“一帮一”学习互助", when: "每周二、周四午休 12:40—13:10", detail: "在图书角进行：语文找小美，数学找小明，英语找小丽；有疑问提前把题目写在便利贴上。" }
+      { id: "e4", title: "“一帮一”学习互助", when: "每周二、周四午休 12:40—13:10", detail: "在图书角进行：语文找陈知恒，数学找季侯笙，英语找陈熠桐；有疑问提前把题目写在便利贴上。" }
     ],
     corners: {
-      reading: "教室后墙左侧的图书角有 186 本书，分文学、科学、历史、绘本四类。凭“阅读存折”借阅，每次 1 本、两周内归还；每周三午休开放，由图书管理员小芳登记。",
-      wishBox: "讲台旁设有“心语信箱”，可以匿名投递心里话，王老师每周五放学前开箱。需要当面聊，可以找王老师（三楼 302 办公室），或周三中午到行政楼二楼 206 心理咨询室找林老师。",
-      buddy: "“一帮一”学习互助：每周二、周四午休 12:40—13:10 在图书角，语文找小美、数学找小明、英语找小丽。",
-      classFund: "班费由生活委员小雨管理，每笔支出都在教室后墙“班务公开”栏每月公示。",
+      reading: "教室后墙左侧的图书角有 186 本书，分文学、科学、历史、绘本四类。凭“阅读存折”借阅，每次 1 本、两周内归还；每周三午休开放，由图书管理员李圣欣登记。",
+      wishBox: "讲台旁设有“心语信箱”，可以匿名投递心里话，刘远贺老师每周五放学前开箱。需要当面聊，可以找刘远贺老师（三楼 302 办公室），或周三中午到行政楼二楼 206 心理咨询室找心理老师。",
+      buddy: "“一帮一”学习互助：每周二、周四午休 12:40—13:10 在图书角，语文找陈知恒、数学找季侯笙、英语找陈熠桐。",
+      classFund: "班费由生活委员张仁曦管理，每笔支出都在教室后墙“班务公开”栏每月公示。",
       honors: ["2026 年秋季运动会五年级组团体第二名", "2026 年 9 月“最美教室”评比一等奖", "2026 年 10 月五年级经典诵读比赛二等奖"]
     }
   };
@@ -126,10 +162,10 @@
   };
 
   var DEFAULT_USERS = [
-    { id: "u_xiaoming", name: "小明", role: "student", title: "数学课代表", color: "#0f766e", avatar: "明" },
-    { id: "u_xiaomei", name: "小美", role: "student", title: "学习委员", color: "#a8557a", avatar: "美" },
-    { id: "u_xiaohua", name: "小华", role: "student", title: "班长", color: "#3f6f9e", avatar: "华" },
-    { id: "u_wang", name: "王老师", role: "teacher", title: "班主任 · 语文", color: "#b7742a", avatar: "王" }
+    { id: "u_jihousheng", name: "季侯笙", role: "student", title: "数学课代表", color: "#0f766e", avatar: "季" },
+    { id: "u_liranzhi", name: "黎知然", role: "student", title: "学习委员", color: "#a8557a", avatar: "黎" },
+    { id: "u_guyifan", name: "谷一凡", role: "student", title: "班长", color: "#3f6f9e", avatar: "谷" },
+    { id: "u_liuyuanhe", name: "刘远贺老师", role: "teacher", title: "班主任 · 语文", color: "#b7742a", avatar: "刘" }
   ];
 
   var DEFAULT_SETTINGS = {
@@ -171,61 +207,61 @@
   /* 预置长期记忆：用于首次打开即可演示（时间相对 seedAt 生成） */
   var SEED_MEMORIES = [
     {
-      ownerId: "user:u_xiaoming", scope: "personal", slot: "favorite_color",
+      ownerId: "user:u_jihousheng", scope: "personal", slot: "favorite_color",
       type: "preference", title: "最喜欢的颜色", content: "我最喜欢的颜色是蓝色",
       importance: 3, ttlDays: null, path: "seed", sourceLabel: "预置示例 · 本人告知",
       createdDaysAgo: 3, updatedDaysAgo: 3, accessCount: 4, tags: ["颜色", "偏好"]
     },
     {
-      ownerId: "user:u_xiaoming", scope: "personal", slot: "allergy:花生",
+      ownerId: "user:u_jihousheng", scope: "personal", slot: "allergy:花生",
       type: "health", title: "过敏提醒", content: "我对花生过敏，不能接触或食用含花生的食物",
       importance: 5, ttlDays: null, path: "seed", sourceLabel: "预置示例 · 本人告知",
       createdDaysAgo: 20, updatedDaysAgo: 20, accessCount: 2, tags: ["过敏", "健康", "花生"]
     },
     {
-      ownerId: "user:u_xiaoming", scope: "personal", slot: "explain_style",
+      ownerId: "user:u_jihousheng", scope: "personal", slot: "explain_style",
       type: "study", title: "学习方式偏好", content: "讲数学题时，我喜欢先用画图或线段图帮助理解，再看算式",
       importance: 4, ttlDays: null, path: "seed", sourceLabel: "预置示例 · 本人告知",
       createdDaysAgo: 10, updatedDaysAgo: 10, accessCount: 3, tags: ["学习", "数学", "画图"]
     },
     {
-      ownerId: "user:u_xiaoming", scope: "personal", slot: "role",
+      ownerId: "user:u_jihousheng", scope: "personal", slot: "role",
       type: "role", title: "班级职务", content: "我是数学课代表，负责每天早读前收齐数学作业并登记缺交名单",
       importance: 4, ttlDays: null, path: "seed", sourceLabel: "预置示例 · 班级档案",
       createdDaysAgo: 15, updatedDaysAgo: 15, accessCount: 2, tags: ["职务", "数学课代表"]
     },
     {
-      ownerId: "user:u_xiaoming", scope: "personal", slot: "hobby:足球",
+      ownerId: "user:u_jihousheng", scope: "personal", slot: "hobby:足球",
       type: "preference", title: "兴趣爱好", content: "我喜欢踢足球",
       importance: 3, ttlDays: null, path: "seed", sourceLabel: "预置示例 · 聊天整理",
       createdDaysAgo: 5, updatedDaysAgo: 5, accessCount: 1, tags: ["运动", "足球"]
     },
     {
-      ownerId: "user:u_xiaoming", scope: "personal", slot: "event:机器人比赛",
+      ownerId: "user:u_jihousheng", scope: "personal", slot: "event:机器人比赛",
       type: "event", title: "机器人比赛", content: "下周四下午我要参加校机器人社团展示活动，需要提前准备作品说明卡",
       importance: 4, ttlDays: 10, path: "seed", sourceLabel: "预置示例 · 本人告知",
       createdDaysAgo: 1, updatedDaysAgo: 1, accessCount: 0, tags: ["比赛", "机器人", "安排"]
     },
     {
-      ownerId: "user:u_xiaomei", scope: "personal", slot: "favorite_color",
+      ownerId: "user:u_liranzhi", scope: "personal", slot: "favorite_color",
       type: "preference", title: "最喜欢的颜色", content: "我最喜欢的颜色是紫色",
       importance: 3, ttlDays: null, path: "seed", sourceLabel: "预置示例 · 本人告知",
       createdDaysAgo: 6, updatedDaysAgo: 6, accessCount: 2, tags: ["颜色", "偏好"]
     },
     {
-      ownerId: "user:u_xiaomei", scope: "personal", slot: "allergy:芒果",
+      ownerId: "user:u_liranzhi", scope: "personal", slot: "allergy:芒果",
       type: "health", title: "过敏提醒", content: "我对芒果过敏，不能接触或食用含芒果的食物",
       importance: 5, ttlDays: null, path: "seed", sourceLabel: "预置示例 · 本人告知",
       createdDaysAgo: 18, updatedDaysAgo: 18, accessCount: 1, tags: ["过敏", "健康", "芒果"]
     },
     {
-      ownerId: "user:u_xiaomei", scope: "personal", slot: "hobby:画画",
+      ownerId: "user:u_liranzhi", scope: "personal", slot: "hobby:画画",
       type: "preference", title: "兴趣爱好", content: "我喜欢画画，尤其喜欢画水彩风景",
       importance: 3, ttlDays: null, path: "seed", sourceLabel: "预置示例 · 聊天整理",
       createdDaysAgo: 8, updatedDaysAgo: 8, accessCount: 1, tags: ["美术", "画画"]
     },
     {
-      ownerId: "user:u_xiaohua", scope: "personal", slot: "hobby:篮球",
+      ownerId: "user:u_guyifan", scope: "personal", slot: "hobby:篮球",
       type: "preference", title: "兴趣爱好", content: "我喜欢打篮球",
       importance: 3, ttlDays: null, path: "seed", sourceLabel: "预置示例 · 本人告知",
       createdDaysAgo: 12, updatedDaysAgo: 12, accessCount: 1, tags: ["运动", "篮球"]
@@ -238,7 +274,7 @@
     },
     {
       ownerId: "class", scope: "class", slot: "notice:共读登记",
-      type: "notice", title: "共读《草房子》登记", content: "本月班级共读《草房子》，每周三午休可以到图书角找小芳登记阅读进度",
+      type: "notice", title: "共读《草房子》登记", content: "本月班级共读《草房子》，每周三午休可以到图书角找李圣欣登记阅读进度",
       importance: 3, ttlDays: 30, path: "seed", sourceLabel: "班主任发布",
       createdDaysAgo: 4, updatedDaysAgo: 4, accessCount: 1, tags: ["阅读", "草房子", "图书角"]
     }

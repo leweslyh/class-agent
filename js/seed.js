@@ -49,14 +49,14 @@
       sessions[u.id] = { id: Util.uid("ses"), startedAt: now, messages: [], lastTurn: null };
     });
 
-    var totalSeed = memories.filter(function (m) { return m.ownerId === "user:u_xiaoming"; }).length;
+    var totalSeed = memories.filter(function (m) { return m.ownerId === "user:u_jihousheng"; }).length;
     var classSeed = memories.filter(function (m) { return m.ownerId === "class"; }).length;
     var allSeed = memories.length;
 
     return {
       schema: 1,
       users: Util.clone(Config.DEFAULT_USERS),
-      currentUserId: "u_xiaoming",
+      currentUserId: "u_jihousheng",
       classInfo: Util.clone(Config.DEFAULT_CLASS_INFO),
       manual: Util.clone(Config.DEFAULT_MANUAL),
       memories: memories,
@@ -65,7 +65,7 @@
         {
           id: Util.uid("aud"), at: now - 60000, actorId: "system", actorName: "系统",
           action: "init", path: "system", scope: "class", ownerId: "class", audience: "all",
-          memoryId: null, title: "初始化", summary: "已载入阳光小学五年级（2）班班级档案、4 个用户空间与 " + allSeed + " 条示例记忆（其中当前同学 " + totalSeed + " 条、班级共享 " + classSeed + " 条）",
+          memoryId: null, title: "初始化", summary: "已载入五一小学五年级X班班级档案、4 个用户空间与 " + allSeed + " 条示例记忆（其中当前同学 " + totalSeed + " 条、班级共享 " + classSeed + " 条）",
           status: "ok", risk: null
         }
       ],

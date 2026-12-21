@@ -11,8 +11,8 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
-  var SURNAMES = "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤";
-  var NICK_OK = ["小明", "小红", "小刚", "小丽", "小华", "小美", "小强", "小芳", "小杰", "小雨", "小智", "小慧", "小宇", "小轩", "小涵", "小泽", "小琪", "小阳", "小文", "小雅"];
+  var SURNAMES = "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤谷季宗柳";
+  var NICK_OK = ["小智", "小慧", "小宇", "小轩", "小涵", "小泽", "小琪", "小阳", "小文", "小雅"];
   var PH = {
     idCard: "[身份证号已隐藏]",
     bankCard: "[银行卡号已隐藏]",
@@ -100,7 +100,7 @@
     {
       type: "social_account", token: PH.social,
       apply: function (s, hit) {
-        return s.replace(/((?:QQ号?|微信号?|微信|抖音号|小红书号)\s*(?:是|为|：|:)?\s*)[A-Za-z0-9_-]{5,20}/g, function (m, pre) {
+        return s.replace(/((?:QQ号?|微信号?|微信|抖音号|陈知恒书号)\s*(?:是|为|：|:)?\s*)[A-Za-z0-9_-]{5,20}/g, function (m, pre) {
           if (pre.indexOf("已隐藏") >= 0) return m;
           hit(); return pre + PH.social;
         });
@@ -134,7 +134,7 @@
         s = s.replace(/((?:真实姓名|全名|姓名)\s*(?:是|叫|为|：|:)?\s*)[\u4e00-\u9fa5·]{2,6}/g, function (m, pre) { hit(); return pre + PH.name; });
         // 家人、同学等第三方姓名
         s = s.replace(/(我(?:的)?(?:妈妈|爸爸|爷爷|奶奶|外公|外婆|哥哥|姐姐|弟弟|妹妹|同桌|同学|朋友|邻居))(?:的名字)?叫[\u4e00-\u9fa5]{2,4}/g, function (m, who) { hit(); return who + "叫" + PH.name; });
-        // 自我介绍中的常见姓氏全名（昵称如“小明”不误伤）
+        // 自我介绍中的常见姓氏全名（昵称如“小智”不误伤）
         s = s.replace(/(我叫|我的名字是|我的名字叫)([\u4e00-\u9fa5]{2,3})/g, function (m, pre, name) {
           if (!isRealNameCandidate(name)) return m;
           hit(); return pre + PH.name;

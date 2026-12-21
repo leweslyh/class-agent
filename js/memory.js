@@ -359,7 +359,7 @@
       return out;
     }
 
-    // 5) 称呼（“我叫小明”）
+    // 5) 称呼（“我叫小智”，通用昵称而非真实姓名）
     m = raw.match(/^(?:我叫|我的名字是|我的名字叫)([\u4e00-\u9fa5A-Za-z0-9]{1,8})$/);
     if (m && !/^(什么|啥|谁)$/.test(m[1])) {
       var nick = m[1];
@@ -939,7 +939,7 @@
         }, actorOf(user));
         pushEvent("explicit", "blocked", "明确指令 · 权限不足", "班级共享记忆只有班主任能修改");
         ops.push({ kind: "reject", path: "explicit", text: "不能删除", detail: "班级共享记忆由班主任维护", status: "danger" });
-        return respondWithResult({ handled: true, command: "delete", blocked: true, reply: "「" + resolved.title + "」是班级共享记忆，只有班主任王老师能修改或删除。你的个人记忆可以随时让我忘掉。", ops: ops, events: events, privacy: privacy, security: security });
+        return respondWithResult({ handled: true, command: "delete", blocked: true, reply: "「" + resolved.title + "」是班级共享记忆，只有班主任刘远贺老师能修改或删除。你的个人记忆可以随时让我忘掉。", ops: ops, events: events, privacy: privacy, security: security });
       }
       if (resolved.ambiguous && resolved.ambiguous.length > 1) {
         var names = resolved.ambiguous.map(function (m) { return "「" + m.title + "」"; }).join("、");
@@ -1062,7 +1062,7 @@
         }, actorOf(user));
         pushEvent("explicit", "blocked", "明确指令 · 档案冲突", "班级档案记录为：" + conflict.official);
         ops.push({ kind: "reject", path: "explicit", text: "拒绝写入", detail: "与班级档案冲突：" + conflict.official, status: "danger" });
-        return respondWithResult({ handled: true, command: "update", blocked: true, reply: "这次更正没有生效：班级档案里写的是「" + conflict.official + "」。班级档案由班主任王老师维护，如果你确认班里做了调整，请让王老师在“班级档案”里更新。", ops: ops, events: events, privacy: privacy, security: security });
+        return respondWithResult({ handled: true, command: "update", blocked: true, reply: "这次更正没有生效：班级档案里写的是「" + conflict.official + "」。班级档案由班主任刘远贺老师维护，如果你确认班里做了调整，请让刘远贺老师在“班级档案”里更新。", ops: ops, events: events, privacy: privacy, security: security });
       }
       if (conflict.isClassFact && !conflict.conflict && !existing) {
         pushEvent("explicit", "info", "明确指令 · 档案已有", "与可信班级档案一致，不重复修改");
@@ -1126,7 +1126,7 @@
         }, actorOf(user));
         pushEvent("explicit", "blocked", "明确指令 · 档案冲突", "班级档案记录为：" + clsCheck.official);
         ops.push({ kind: "reject", path: "explicit", text: "拒绝写入", detail: "与班级档案冲突：" + clsCheck.official, status: "danger" });
-        return respondWithResult({ handled: true, command: "save", blocked: true, reply: "这和班级档案不一致：档案里写的是「" + clsCheck.official + "」。班级档案由班主任王老师维护，我不能把它写进长期记忆；如果班里确实做了调整，请让王老师在“班级档案”里更新。", ops: ops, events: events, privacy: privacy, security: security });
+        return respondWithResult({ handled: true, command: "save", blocked: true, reply: "这和班级档案不一致：档案里写的是「" + clsCheck.official + "」。班级档案由班主任刘远贺老师维护，我不能把它写进长期记忆；如果班里确实做了调整，请让刘远贺老师在“班级档案”里更新。", ops: ops, events: events, privacy: privacy, security: security });
       }
       pushEvent("explicit", "info", "明确指令 · 档案已有", "与可信班级档案一致，不重复占位");
       ops.push({ kind: "skip", path: "explicit", text: "无需重复记", detail: "班级档案里已有这条可信信息", status: "info" });
@@ -1509,7 +1509,7 @@
     var isOwner = p.ownerId === ownerOf(actorId);
     var isTeacherReview = p.requiresRole === "teacher" && actor && actor.role === "teacher";
     if (p.requiresRole === "teacher") {
-      if (!isTeacherReview) return { ok: false, error: "这条内容与班级档案不一致，必须由班主任王老师确认后才能写入。" };
+      if (!isTeacherReview) return { ok: false, error: "这条内容与班级档案不一致，必须由班主任刘远贺老师确认后才能写入。" };
     } else if (!isOwner && !isTeacherReview) {
       return { ok: false, error: "只有本人可以确认这条记忆。" };
     }

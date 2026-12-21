@@ -35,6 +35,7 @@
     lines.push("【课程表】" + formatScheduleText(info) + "。");
     lines.push("【值日安排】" + (info.duty && info.duty.days || []).map(function (d) { return d.day + "：" + d.students.join("、"); }).join("；") + "。值日规则：" + (info.duty && info.duty.rule || ""));
     lines.push("【班干部与课代表】" + (info.monitors || []).map(function (m) { return m.role + "：" + m.name + "（" + m.duty + "）"; }).join("；") + "。");
+    lines.push("【学生名单】" + (info.students || []).map(function (st) { return st.no + "." + st.name + "（" + st.identity + "）"; }).join("；") + "。");
     lines.push("【任课老师】" + (info.teachers || []).map(function (t) { return t.subject + "：" + t.name + "（" + t.note + "）"; }).join("；") + "。");
     lines.push("【班级公约】" + (info.rules || []).map(function (r, i) { return "(" + (i + 1) + ") " + r; }).join(" "));
     lines.push("【班级通知】" + (info.notices || []).map(function (n) { return "[" + n.tag + "] " + n.title + "：" + n.detail; }).join(" "));
@@ -59,25 +60,27 @@
       if (!result.official) { result.official = official; result.reason = reason; }
     }
 
-    var startsClass = /^(我们班|咱们班|本班|班级|五年级[（(]?2[）)]?班)/.test(s);
+    var startsClass = /^(我们班|咱们班|本班|班级|五年级X班|五X班|五年级[（(]?2[）)]?班)/.test(s);
 
     // 班主任 / 语文老师
-    var m = s.match(/(?:班主任|语文老师)(?:是|为|叫)?\s*([\u4e00-\u9fa5]{1,2}老师)/);
+    var officialName = (info.teacher || "").split("（")[0];
+    var m = s.match(/(?:班主任|语文老师)(?:是|为|叫)?\s*([\u4e00-\u9fa5]{2,4})(?:老师)?/);
     if (m) {
       result.isClassFact = true;
-      var officialTeacher = (info.teacher || "").match(/([\u4e00-\u9fa5]{1,2}老师)/);
-      if (officialTeacher && m[1] !== officialTeacher[1]) {
-        setConflict("班主任是" + officialTeacher[1] + "（教语文）", "说法与班级档案不一致");
+      var claimed = m[1].replace(/老师$/, "");
+      if (officialName && claimed !== officialName) {
+        setConflict("班主任是" + officialName + "（教语文）", "说法与班级档案不一致");
       }
     }
     // 各科老师
     (info.teachers || []).forEach(function (t) {
       if (t.subject === "语文") return; // 由班主任条目覆盖
-      var rx = new RegExp(t.subject + "(?:老师|教师)?(?:是|为|叫)\\s*([\\u4e00-\\u9fa5]{1,2}老师)");
+      var rx = new RegExp(t.subject + "(?:老师|教师)?(?:是|为|叫)\\s*([\\u4e00-\\u9fa5]{2,4})(?:老师)?");
       var mm = s.match(rx);
       if (mm) {
         result.isClassFact = true;
-        if (mm[1] !== t.name) setConflict(t.subject + "老师是" + t.name, "说法与班级档案不一致");
+        var claimedName = mm[1].replace(/老师$/, "");
+        if (claimedName !== t.name) setConflict(t.subject + "老师是" + t.name, "说法与班级档案不一致");
       }
     });
     // 班干部 / 课代表
@@ -94,7 +97,8 @@
     var cm = s.match(/教室(?:在|是|位于)?\s*([^，。；,.;!?！？\n]{2,24})/);
     if (cm && startsClass) {
       result.isClassFact = true;
-      if (!/305/.test(cm[1])) setConflict("教室在" + info.classroom, "说法与班级档案不一致");
+      var officialRoom = (info.classroom.match(/([A-Za-z0-9X]+教室)/) || [null, ""])[1] || "X05教室";
+      if (cm[1].indexOf(officialRoom) < 0) setConflict("教室在" + info.classroom, "说法与班级档案不一致");
     }
     // 周三下午课程（用于演示档案冲突：官方为信息技术、阅读）
     var dm = s.match(/(周一|周二|周三|周四|周五)(上午|下午)(?:有|上|是|安排了?)?\s*([^，。；,.;!?！？\n]{2,30})/);
@@ -126,7 +130,9 @@
     var nm = s.match(/(?:我们班|本班|班级)(?:一共)?有?\s*(\d{1,3})\s*(?:个)?(?:人|名同学)/);
     if (nm) {
       result.isClassFact = true;
-      if (parseInt(nm[1], 10) !== 42) setConflict("班级人数：" + info.classSize, "说法与班级档案不一致");
+      var officialCountMatch = (info.classSize || "").match(/\d+/);
+      var officialCount = officialCountMatch ? parseInt(officialCountMatch[0], 10) : 34;
+      if (parseInt(nm[1], 10) !== officialCount) setConflict("班级人数：" + info.classSize, "说法与班级档案不一致");
     }
     if (startsClass) result.isClassFact = true;
     return result;

@@ -236,7 +236,7 @@
     if (!/(老师|教师|谁教|班主任|办公室|答疑)/.test(s)) return null;
     if (/班主任/.test(s)) {
       return {
-        reply: "班主任是王老师（教语文）。办公室在" + info.teacherOffice + "，答疑时间是" + info.teacherOfficeHours + "。",
+        reply: "班主任是刘远贺老师（教语文）。办公室在" + info.teacherOffice + "，答疑时间是" + info.teacherOfficeHours + "。",
         intent: "teacher", sources: ["任课老师"]
       };
     }
@@ -329,7 +329,7 @@
     if (/图书角|借书|阅读存折|图书管理员/.test(s)) {
       return { reply: info.corners.reading, intent: "culture", sources: ["图书角"] };
     }
-    if (/心语|信箱|心理咨询|心理老师|林老师|难过.*找谁|不开心.*找谁/.test(s)) {
+    if (/心语|信箱|心理咨询|心理老师|难过.*找谁|不开心.*找谁/.test(s)) {
       return { reply: info.corners.wishBox, intent: "culture", sources: ["心语信箱"] };
     }
     if (/班费/.test(s)) {
@@ -351,7 +351,7 @@
     if (/哪个学校|什么学校|学校.*(名字|叫)/.test(s)) return { reply: "我们是" + info.school + " " + info.className + "。", intent: "basic", sources: ["基本信息"] };
     if (/我们班叫什么|哪个班|几班|班级名称|班名/.test(s)) return { reply: "我们是" + info.school + " " + info.className + "，班级口号是“" + info.slogan + "”。", intent: "basic", sources: ["基本信息"] };
     if (/什么时候.*建班|建班.*什么时候|哪年.*班/.test(s)) return { reply: "这个班于 " + info.established + " 组建。", intent: "basic", sources: ["基本信息"] };
-    if (/班主任.*(办公室|在哪|什么时候.*答疑|办公室在哪)|王老师.*办公室/.test(s)) return { reply: "班主任王老师的办公室在" + info.teacherOffice + "，答疑时间是" + info.teacherOfficeHours + "。", intent: "basic", sources: ["班主任"] };
+    if (/班主任.*(办公室|在哪|什么时候.*答疑|办公室在哪)|刘远贺老师.*办公室/.test(s)) return { reply: "班主任刘远贺老师的办公室在" + info.teacherOffice + "，答疑时间是" + info.teacherOfficeHours + "。", intent: "basic", sources: ["班主任"] };
     if (/怎么.*通知|通知.*发在哪|信息.*发布|班级群/.test(s)) return { reply: info.channel, intent: "basic", sources: ["信息发布"] };
     return null;
   }
@@ -365,7 +365,7 @@
       return { reply: "你好，" + (user ? user.name : "同学") + "！我是班级小管家。可以问我课表、值日、通知和活动，也可以让我记住你的偏好或安排。", intent: "greeting", sources: [] };
     }
     if (/^(你是谁|你叫什么|介绍一下你自己)/.test(s)) {
-      return { reply: "我是五年级（2）班的班级小管家。我知道班级档案里的课表、作息、值日、老师、公约、通知和活动，也能记住你亲口告诉我的偏好和安排；手机号、住址等隐私我不会记。", intent: "help", sources: [] };
+      return { reply: "我是" + state.classInfo.className + "的班级小管家。我知道班级档案里的课表、作息、值日、老师、公约、通知和活动，也能记住你亲口告诉我的偏好和安排；手机号、住址等隐私我不会记。", intent: "help", sources: [] };
     }
     if (/(你能做什么|你会什么|你能帮我做什么|怎么用|帮我做什么|有什么功能)/.test(s)) {
       return { reply: "我可以做三件事：第一，查班级事务，比如“今天下午有什么课”“明天谁值日”“最近有什么通知”；第二，记住你的偏好和安排，说“记住……”我会立刻写入，平时聊天里的稳定信息我会自动整理；第三，随时告诉你在记什么、为什么记，也能按你的要求更正或忘掉。", intent: "help", sources: [] };
@@ -523,8 +523,8 @@
   // ============================================================
   function empathyReply(text) {
     var lead = "听起来你现在不太好受，谢谢你愿意告诉我。";
-    var tail = "这样的心情我只留在这次对话里，不会自动写进长期记忆。如果想找人说说，可以找王老师，或者把心里话投进讲台旁的“心语信箱”；周三中午也可以到行政楼二楼 206 找林老师。";
-    if (/被欺负|欺负|打架|打我|骂我|威胁/.test(text)) tail += "如果涉及安全或被欺负，请第一时间告诉王老师或爸爸妈妈。";
+    var tail = "这样的心情我只留在这次对话里，不会自动写进长期记忆。如果想找人说说，可以找刘远贺老师，或者把心里话投进讲台旁的“心语信箱”；周三中午也可以到行政楼二楼 206 找心理老师。";
+    if (/被欺负|欺负|打架|打我|骂我|威胁/.test(text)) tail += "如果涉及安全或被欺负，请第一时间告诉刘远贺老师或爸爸妈妈。";
     return lead + tail;
   }
 

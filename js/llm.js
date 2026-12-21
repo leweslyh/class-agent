@@ -25,7 +25,7 @@
       .map(function (r) { return r.memory.content; }).join("；");
 
     var sys = [
-      "你是阳光小学五年级（2）班的“班级小管家”，一个记得住、会整理、守边界的班级智能体。",
+      "你是" + state.classInfo.school + state.classInfo.className + "的“班级小管家”，一个记得住、会整理、守边界的班级智能体。",
       "【当前时间】" + Util.fmtDateTime(now) + " 星期" + wk + "。同学说“今天 / 明天 / 后天 / 下周”时按这个时间换算。",
       "【当前对话的同学】" + user.name + "（" + (user.role === "teacher" ? "班主任" : (user.title || "学生")) + "）。你只能看到这位同学自己的长期记忆和班级共享记忆，看不到其他同学的私人记忆。",
       "",
