@@ -146,25 +146,48 @@
         avatarHTML(u, "avatar-xs") + esc(u.name) + (Auth.hasPassword(App.state, u.id) ? icon("lock", 11) : "") + "</button>";
     }).join("");
     var needPwd = Auth.hasPassword(App.state, target.id);
+    var formHTML = needPwd
+      ? '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="请输入 ' + esc(target.name) + ' 的密码" />'
+      : '<p class="login-hint">首次使用，为 <b>' + esc(target.name) + "</b> 设置登录密码（6—64 位），之后刷新、锁屏与切换身份都需要解锁。</p>" +
+        '<input type="password" id="login-new" class="login-input" autocomplete="new-password" placeholder="设置登录密码" />' +
+        '<input type="password" id="login-confirm" class="login-input" autocomplete="new-password" placeholder="再输入一次密码" />';
+    var footHTML = needPwd
+      ? "密码只保存在这台设备的浏览器里，并经过 PBKDF2 派生；本地锁用于防止他人随手打开，不等同于服务端账号安全。"
+      : "也可以暂不设置，随时到「设置 → 登录保护」补充密码。密码只在本机以 PBKDF2 派生保存。";
     root.innerHTML =
       '<div class="login-overlay"><div class="login-card" role="dialog" aria-modal="true" aria-label="登录">' +
-        '<div class="login-top"><div class="login-mark">管</div><h2>欢迎回来</h2><p>' + esc(App.state.classInfo.school + " " + App.state.classInfo.className) + " · 班级小管家</p></div>" +
+        '<div class="login-top"><div class="login-mark">管</div><h2>' + (needPwd ? "欢迎回来" : "首次使用") + '</h2><p>' + esc(App.state.classInfo.school + " " + App.state.classInfo.className) + " · 班级小管家</p></div>" +
         '<div class="login-users">' + usersHTML + "</div>" +
-        (needPwd ? '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="请输入 ' + esc(target.name) + ' 的密码" />' : '<div class="login-input" style="display:flex;align-items:center;color:var(--muted)">该用户尚未设置密码，可直接进入</div>') +
+        formHTML +
         '<div class="login-error">' + esc(App.ui.loginError || "") + "</div>" +
-        '<div class="login-actions"><button class="btn btn-primary" type="button" data-action="login-submit">' + icon("lock", 15) + "解锁进入</button></div>" +
-        '<div class="login-foot">' + icon("shield", 12) + " 密码只保存在这台设备的浏览器里，并经过 PBKDF2 派生；本地锁用于防止他人随手打开，不等同于服务端账号安全。</div>" +
+        '<div class="login-actions">' +
+          '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon(needPwd ? "lock" : "key", 15) + (needPwd ? "解锁进入" : "设置密码并进入") + "</button>" +
+          (needPwd ? "" : '<button class="btn btn-ghost btn-sm" type="button" data-action="login-skip">暂不设置</button>') +
+        "</div>" +
+        '<div class="login-foot">' + icon("shield", 12) + footHTML + "</div>" +
       "</div></div>";
-    if (needPwd) setTimeout(function () { var i = document.getElementById("login-password"); if (i) i.focus(); }, 40);
+    setTimeout(function () {
+      var i = document.getElementById(needPwd ? "login-password" : "login-new");
+      if (i) i.focus();
+    }, 40);
   }
 
   async function submitLogin() {
     var target = App.state.users.find(function (u) { return u.id === App.ui.loginTarget; }) || curUser();
-    if (Auth.hasPassword(App.state, target.id)) {
+    var needPwd = Auth.hasPassword(App.state, target.id);
+    if (needPwd) {
       var input = document.getElementById("login-password");
       var pwd = input ? input.value : "";
       var ok = await Auth.verifyPassword(App.state, target.id, pwd);
       if (!ok) { App.ui.loginError = "密码不正确，请重试"; renderLogin(); return; }
+    } else {
+      var next = (document.getElementById("login-new") || {}).value || "";
+      var confirm = (document.getElementById("login-confirm") || {}).value || "";
+      if (next !== confirm) { App.ui.loginError = "两次输入的密码不一致"; renderLogin(); return; }
+      var res;
+      try { res = await Auth.setPassword(App.state, target.id, next); }
+      catch (e) { App.ui.loginError = "设置失败：" + (e && e.message ? e.message : e); renderLogin(); return; }
+      if (!res.ok) { App.ui.loginError = res.error; renderLogin(); return; }
     }
     App.state.currentUserId = target.id;
     App.ui.locked = false;
@@ -172,7 +195,18 @@
     saveState();
     renderLogin();
     render();
-    toast("已解锁，欢迎回来，" + target.name, "ok", 3200);
+    toast(needPwd ? "已解锁，欢迎回来，" + target.name : "密码已设置，欢迎回来，" + target.name, "ok", 3200);
+  }
+
+  function skipLogin() {
+    var target = App.state.users.find(function (u) { return u.id === App.ui.loginTarget; }) || curUser();
+    App.state.currentUserId = target.id;
+    App.ui.locked = false;
+    App.ui.loginError = "";
+    saveState();
+    renderLogin();
+    render();
+    toast("已进入 " + target.name + " 的空间，可随时到设置中补充密码", "info", 3600);
   }
 
   function lockScreen() {
@@ -1904,6 +1938,7 @@
       if (act === "switch-user") { switchUser(actionEl.dataset.user); return; }
       if (act === "login-user") { App.ui.loginTarget = actionEl.dataset.user; App.ui.loginError = ""; renderLogin(); return; }
       if (act === "login-submit") { submitLogin(); return; }
+      if (act === "login-skip") { skipLogin(); return; }
       if (act === "lock-screen") { lockScreen(); return; }
       if (act === "save-password") { savePassword(); return; }
       if (act === "disable-password") { disablePassword(); return; }
@@ -2016,7 +2051,7 @@
         sendMessage(val);
       }
     }
-    if (ev.key === "Enter" && ev.target && ev.target.id === "login-password") {
+    if (ev.key === "Enter" && ev.target && ["login-password", "login-new", "login-confirm"].indexOf(ev.target.id) >= 0) {
       ev.preventDefault(); submitLogin(); return;
     }
     if (ev.key === "Enter" && ev.target && ev.target.id === "new-user-name") {
@@ -2090,12 +2125,11 @@
       App.view = "chat";
       App.ui.scrollChat = true;
       render();
-      if (Auth.hasPassword(App.state, App.state.currentUserId)) {
-        App.ui.locked = true;
-        App.ui.loginTarget = App.state.currentUserId;
-        App.ui.loginError = "";
-        renderLogin();
-      }
+      // 首次打开也必须经过登录界面；无密码时在该界面完成设置或选择暂不设置
+      App.ui.locked = true;
+      App.ui.loginTarget = App.state.currentUserId;
+      App.ui.loginError = "";
+      renderLogin();
     } catch (e) {
       console.error(e);
       var v = document.getElementById("view");
