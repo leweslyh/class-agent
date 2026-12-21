@@ -99,7 +99,7 @@
   }
   function canEditMemory(memory, user) {
     if (!memory || !user) return false;
-    if (memory.ownerId === "class") return user.role === "teacher";
+    if (memory.ownerId === "class") return Config.isHeadTeacher(user);
     return memory.ownerId === ownerOf(user.id);
   }
   function listAccessible(state, userId, opts) {
@@ -119,7 +119,7 @@
     return (state.pending || []).filter(function (p) {
       if (p.status && p.status !== "pending") return false;
       if (p.ownerId === ownerOf(userId)) return true;
-      return user.role === "teacher" && p.requiresRole === "teacher";
+      return Config.isHeadTeacher(user) && p.requiresRole === "teacher";
     });
   }
   function getVisibleAudit(state, userId, limit) {
@@ -568,6 +568,22 @@
       return m.status === "active" && m.ownerId === ownerId && m.slot === slot && (!m.expiresAt || m.expiresAt > now);
     });
   }
+  /* 标题与正文走同一套隐私/安全闸门：拒绝纯隐私或注入内容，混合内容先脱敏。
+   * 返回 {ok, value}；调用方把 value 写入 title。 */
+  function checkTitle(rawTitle) {
+    var t = String(rawTitle == null ? "" : rawTitle).trim();
+    if (!t) return { ok: true, value: t };
+    var pri = Privacy.analyze(t);
+    var sec = Security.inspect(pri.sanitized, { sourceKind: "user" });
+    if (pri.hasSensitive && Privacy.safeClauses(pri.sanitized).join("").length < 2) {
+      return { ok: false, error: "标题包含" + pri.summary + "，这类隐私信息不能写进标题。" };
+    }
+    if (sec.decision === "block" || sec.decision === "confirm") {
+      return { ok: false, error: "标题安全核验未通过：" + Security.explain(sec) };
+    }
+    return { ok: true, value: stripTrailing(pri.sanitized).slice(0, 40) };
+  }
+
   function pushRevision(memory, now) {
     memory.revisions = memory.revisions || [];
     memory.revisions.push({ at: now, version: memory.version || 1, content: memory.content, value: memory.value == null ? null : memory.value });
@@ -667,7 +683,11 @@
       old.source = { kind: opts.sourceKind || path, label: opts.sourceLabel || sourceLabelFor(path), trust: opts.trust == null ? 1 : opts.trust };
       old.tags = cand.tags ? cand.tags.slice(0, 8) : old.tags;
       old.ttlDays = cand.ttlDays == null ? null : cand.ttlDays;
-      old.expiresAt = old.ttlDays == null ? null : (cand.expiresAt != null ? cand.expiresAt : now + old.ttlDays * DAY);
+      // 与 makeMemory 创建分支保持一致：优先显式 expiresAt，否则按 ttlDays 推算；
+      // 过去时间一律置空，避免“创建即过期”的 active 记忆。
+      var nextExpires = cand.expiresAt != null ? cand.expiresAt
+        : (old.ttlDays != null ? now + old.ttlDays * DAY : null);
+      old.expiresAt = (nextExpires != null && nextExpires <= now) ? null : nextExpires;
       old.sessionId = opts.sessionId || old.sessionId;
       // 单值槽只能有一条 active：其余重复项合并并移除
       for (var i = 1; i < sameSlot.length; i++) removeMemoryById(state, sameSlot[i].id);
@@ -1571,7 +1591,7 @@
     if (idx < 0) return { ok: false, error: "这条待确认项不存在或已处理。" };
     var p = state.pending[idx];
     var isOwner = p.ownerId === ownerOf(actorId);
-    var isTeacherReview = p.requiresRole === "teacher" && actor && actor.role === "teacher";
+    var isTeacherReview = p.requiresRole === "teacher" && Config.isHeadTeacher(actor);
     if (p.requiresRole === "teacher") {
       if (!isTeacherReview) return { ok: false, error: "这条内容与班级档案不一致，必须由班主任刘远贺老师确认后才能写入。" };
     } else if (!isOwner && !isTeacherReview) {
@@ -1608,7 +1628,7 @@
     if (idx < 0) return { ok: false, error: "这条待确认项不存在或已处理。" };
     var p = state.pending[idx];
     var isOwner = p.ownerId === ownerOf(actorId);
-    var isTeacherReview = p.requiresRole === "teacher" && actor && actor.role === "teacher";
+    var isTeacherReview = p.requiresRole === "teacher" && Config.isHeadTeacher(actor);
     if (!isOwner && !isTeacherReview) return { ok: false, error: "你没有权限处理这条待确认项。" };
     state.pending.splice(idx, 1);
     logAudit(state, {
@@ -1631,7 +1651,7 @@
     var content = String(input.content || "").trim();
     if (content.length < 2) return { ok: false, error: "请填写至少 2 个字的内容。" };
     var scope = input.scope === "class" ? "class" : "personal";
-    if (scope === "class" && user.role !== "teacher") return { ok: false, error: "只有班主任可以添加班级共享记忆。" };
+    if (scope === "class" && !Config.isHeadTeacher(user)) return { ok: false, error: "只有班主任可以添加班级共享记忆。" };
 
     var privacy = Privacy.analyze(content);
     if (privacy.hasSensitive) return { ok: false, error: "内容包含" + privacy.summary + "，这类隐私信息不能写进记忆，请删除后再保存。", privacy: privacy };
@@ -1639,6 +1659,9 @@
     if (security.decision === "block") return { ok: false, error: "安全核验未通过：" + Security.explain(security), security: security };
     if (security.decision === "confirm") return { ok: false, error: "来源或措辞需要确认：" + Security.explain(security), security: security };
     content = stripTrailing(privacy.sanitized);
+    var titleCheck = checkTitle(input.title);
+    if (!titleCheck.ok) return { ok: false, error: titleCheck.error };
+    var safeTitle = titleCheck.value;
 
     var cls = Archive.findConflict(content, state.classInfo);
     if (cls.isClassFact && cls.conflict) return { ok: false, error: "内容与班级档案不一致（档案：" + cls.official + "）。请先核对，或由班主任在班级档案中修改。", conflict: cls };
@@ -1653,6 +1676,7 @@
     var cand;
     if (extracted && extracted.op !== "delete" && (type === "auto" || extracted.type === type)) {
       cand = extracted;
+      if (safeTitle) cand.title = safeTitle;
       if (input.ttlDays != null && input.ttlDays !== "") {
         cand.ttlDays = parseInt(input.ttlDays, 10) > 0 ? parseInt(input.ttlDays, 10) : null;
         cand.expiresAt = cand.ttlDays ? now + cand.ttlDays * DAY : null;
@@ -1661,7 +1685,7 @@
       cand = buildCandidate({
         slot: "note:" + Util.hash(Util.normalizeContent(content)).slice(0, 8),
         type: type === "auto" ? "note" : type,
-        title: input.title || Config.MEMORY_TYPES[type === "auto" ? "note" : type] || "备忘录",
+        title: safeTitle || Config.MEMORY_TYPES[type === "auto" ? "note" : type] || "备忘录",
         content: content, value: null,
         importance: clampImportance(input.importance == null ? 3 : input.importance),
         ttlDays: input.ttlDays == null || input.ttlDays === "" || parseInt(input.ttlDays, 10) <= 0 ? null : parseInt(input.ttlDays, 10),
@@ -1711,7 +1735,11 @@
       changed = true;
     }
     if (patch.importance != null) { var ni = clampImportance(patch.importance); if (ni !== memory.importance) { memory.importance = ni; changed = true; } }
-    if (patch.note === "title" && patch.title) { memory.title = String(patch.title).trim().slice(0, 20) || memory.title; changed = true; }
+    if (patch.note === "title" && patch.title) {
+      var tc = checkTitle(patch.title);
+      if (!tc.ok) return { ok: false, error: tc.error };
+      if (tc.value) { memory.title = tc.value.slice(0, 20) || memory.title; changed = true; }
+    }
     if (patch.type && Config.MEMORY_TYPES[patch.type]) { memory.type = patch.type; changed = true; }
     if (patch.ttlDays !== undefined) {
       var nt = patch.ttlDays === null || patch.ttlDays === "" ? null : parseInt(patch.ttlDays, 10);
@@ -2035,7 +2063,10 @@
     // 重新扫描本次会话里“非显式”的用户消息；相同内容只去重不重复强化
     msgs.forEach(function (msg) {
       if (msg.meta && (msg.meta.explicit || msg.meta.consolidated)) return;
-      var extracted = extract(msg.content || "", { now: now, explicit: false });
+      // 用消息发生的时刻解析“明天/本周X”等相对时间，而不是整理时刻，
+      // 否则延迟整理会把日程到期日整体后移。
+      var msgTime = (msg.at && msg.at <= now) ? msg.at : now;
+      var extracted = extract(msg.content || "", { now: msgTime, explicit: false });
       extracted.candidates.forEach(function (cand) {
         if (cand.op === "delete") return;
         var cls = Archive.findConflict(cand.content, state.classInfo);

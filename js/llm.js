@@ -11,10 +11,11 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function (Util, Archive) {
   "use strict";
 
-  // 用明确的分隔符包裹不可信数据并转义其中的分隔符，降低“数据被当作指令”的注入风险。
+  // 用具名数据块包裹不可信数据。关键：把正文里所有形如 <<...>> 的尖括号标记全部转义，
+  // 否则记忆内容可伪造 <<DATA_END>> 提前闭合数据块、把后续文本伪装成指令。
   function dataBlock(label, text) {
-    var body = String(text == null ? "" : text).replace(/<\<DATA>>/g, "< <DATA> >");
-    return "<<" + label + "_BEGIN>>\n" + body + "\n<<DATA_END>>";
+    var body = String(text == null ? "" : text).replace(/<</g, "‹‹").replace(/>>/g, "››");
+    return "<<" + label + "_BEGIN>>\n" + body + "\n<<" + label + "_END>>";
   }
 
   function buildSystemPrompt(state, userId, now, selected, query) {
@@ -91,7 +92,10 @@
       var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
       var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, timeoutMs);
       // 全局超时覆盖“请求头 + 响应体读取”全过程，避免慢速 body 无限挂起。
-      var work = fetch(url, {
+      // fetch 同步抛错也要转成 rejected promise 并清理定时器。
+      var work;
+      try {
+        work = fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + opts.apiKey },
         body: JSON.stringify({
@@ -101,8 +105,13 @@
           max_tokens: opts.maxTokens || 700,
           stream: false
         }),
-        signal: ctrl ? ctrl.signal : undefined
-      }).then(function (resp) {
+          signal: ctrl ? ctrl.signal : undefined
+        });
+      } catch (syncErr) {
+        clearTimeout(timer);
+        return Promise.reject(syncErr);
+      }
+      work = work.then(function (resp) {
         return resp.json().catch(function () { return {}; }).then(function (j) {
           if (!resp.ok) {
             var detail = (j && j.error && j.error.message) || (j && j.message) || ("HTTP " + resp.status);

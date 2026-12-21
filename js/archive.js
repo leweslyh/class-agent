@@ -63,7 +63,7 @@
       if (!result.official) { result.official = official; result.reason = reason; }
     }
 
-    var startsClass = /^(我们班|咱们班|本班|班级|五年级X班|五X班|五年级[（(]?2[）)]?班)/.test(s);
+    var startsClass = /^(我们班|咱们班|本班|班级|五年级X班|五X班)/.test(s);
 
     // 班主任 / 语文老师
     var officialName = (info.teacher || "").split("（")[0];

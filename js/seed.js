@@ -22,22 +22,39 @@
       var diff;
       if (m[1] === "下下周") diff = (14 - cur) + target;
       else if (m[1] === "下周") diff = (7 - cur) + target;
-      else { diff = target - cur; if (diff < 0) diff += 7; }
-      return Util.fmtDate(Util.startOfDay(now) + diff * DAY);
+      else {
+        diff = target - cur;
+        // 本周X 已过去则顺延到下周同一天，并标记需把文案“本周”改成“下周”
+        if (diff < 0) diff += 7;
+      }
+      var rolled = (m[1] === "本周" || m[1] === "这周") && (target - cur) < 0;
+      return {
+        date: Util.fmtDate(Util.startOfDay(now) + diff * DAY),
+        rolled: rolled, prefix: m[1], weekday: m[2], diff: diff
+      };
     }
     if (/本月/.test(s)) {
       var d = new Date(now);
-      return d.getFullYear() + "-" + Util.pad2(d.getMonth() + 1) + "-" + Util.pad2(new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate());
+      return {
+        date: d.getFullYear() + "-" + Util.pad2(d.getMonth() + 1) + "-" + Util.pad2(new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())
+      };
     }
     return null;
   }
   function withConcreteDate(item, now, fields) {
-    var date = resolveRelativeDate([item.title, item.when, item.detail].join(" "), now);
-    if (!date) return item;
+    var info = resolveRelativeDate([item.title, item.when, item.detail].join(" "), now);
+    if (!info) return item;
     var out = Object.assign({}, item);
-    var note = "（" + date + "）";
+    var note = "（" + info.date + "）";
     fields.forEach(function (f) {
-      if (out[f] && out[f].indexOf(date) < 0) out[f] = out[f] + note;
+      if (!out[f]) return;
+      var text = out[f];
+      // “本周X”已过去：日期落在下周，同步把文案里的“本周/这周”改成“下周”，避免自相矛盾
+      if (info.rolled) {
+        text = text.replace(new RegExp(info.prefix + info.weekday, "g"), "下周" + info.weekday);
+      }
+      if (text.indexOf(info.date) < 0) text = text + note;
+      out[f] = text;
     });
     return out;
   }
@@ -107,7 +124,7 @@
         {
           id: Util.uid("aud"), at: now - 60000, actorId: "system", actorName: "系统",
           action: "init", path: "system", scope: "class", ownerId: "class", audience: "all",
-          memoryId: null, title: "初始化", summary: "已载入五一小学五年级X班班级档案、4 个用户空间与 " + allSeed + " 条示例记忆（其中当前同学 " + totalSeed + " 条、班级共享 " + classSeed + " 条）",
+          memoryId: null, title: "初始化", summary: "已载入五一小学五年级X班班级档案、" + allUsers.length + " 个用户空间（4 位预设使用者 + 1 个访客）与 " + allSeed + " 条示例记忆（其中当前同学 " + totalSeed + " 条、班级共享 " + classSeed + " 条）",
           status: "ok", risk: null
         }
       ],

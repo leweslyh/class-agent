@@ -192,12 +192,14 @@
   function registeredUsers() {
     return (App.state.users || []).filter(function (u) { return Auth.hasPassword(App.state, u.id); });
   }
+  // 权威判定：班级档案/班级共享记忆的维护权限只给可信班主任，不认自声明 role
+  function isHead(user) { return Config.isHeadTeacher(user || curUser()); }
 
   // 注册身份下拉：学生 / 老师 / 其他 / 自定义；选“自定义”时显示输入框
   function identitySelectHTML() {
     var list = Config.REGISTER_IDENTITIES || [];
     var opts = list.map(function (x) {
-      return '<option value="' + esc(x.label) + '">' + esc(x.label) + (x.role === "teacher" ? "（可维护班级档案）" : "") + "</option>";
+      return '<option value="' + esc(x.label) + '">' + esc(x.label) + "</option>";
     }).join("");
     return '<select id="login-new-role" class="login-input login-select" aria-label="身份">' + opts + "</select>" +
       '<input type="text" id="login-new-identity-custom" class="login-input" maxlength="12" placeholder="请输入自定义身份（1—12 字）" hidden />';
@@ -303,11 +305,12 @@
     if (isRegister) {
       var name = String((document.getElementById("login-new-name") || {}).value || "").trim();
       var identity = String((document.getElementById("login-new-role") || {}).value || "学生");
-      var role = Config.identityRole(identity);
+      var role = "student"; // 新注册用户一律学生权限；班级管理权限只绑定可信班主任账号
       var customTitle = String((document.getElementById("login-new-identity-custom") || {}).value || "").trim();
       if (identity === "自定义") {
         if (customTitle.length < 1 || customTitle.length > 12) { fail("自定义身份请填 1—12 个字"); return; }
         if (P.analyze(customTitle).hasSensitive) { fail("这个身份包含需要隐藏的隐私信息，请换一个"); return; }
+        if (S.inspect(customTitle).decision !== "allow") { fail("这个身份包含不合适的措辞，请换一个"); return; }
       }
       var title = identity === "自定义" ? customTitle : identity;
       var pwd = (document.getElementById("login-new-pwd") || {}).value || "";
@@ -316,8 +319,10 @@
       if (P.analyze(name).hasSensitive) { fail("这个称呼包含需要隐藏的隐私信息，请换一个"); return; }
       if (pwd !== confirm) { fail("两次输入的密码不一致"); return; }
       user = App.state.users.find(function (u) { return u.name === name; });
-      if (user && Auth.hasPassword(App.state, user.id)) { fail("该用户已注册，请直接登录"); return; }
-      if (!user && App.state.users.length >= 12) { fail("最多支持 12 个隔离空间"); return; }
+      // 任何已存在的用户名都不能被“注册认领”，否则会接管其私人空间（含无密码的访客/新同学）
+      if (user) { fail("该用户名已存在，请直接登录或换一个名字"); return; }
+      if (name === Config.GUEST_USER.name) { fail("访客是免登录空间，不能用于注册，请换一个名字"); return; }
+      if (App.state.users.length >= 12) { fail("最多支持 12 个隔离空间"); return; }
       var newId = "u_" + U.uid("new").slice(-7);
       var res;
       try { res = await Auth.setPassword(App.state, user ? user.id : newId, pwd); }
@@ -357,7 +362,7 @@
     toast(isRegister ? "注册成功，欢迎你，" + user.name : "登录成功，欢迎回来，" + user.name, "ok", 3200);
     var after = App.ui.afterLoginAction;
     App.ui.afterLoginAction = "";
-    if (after === "archive-edit" && curUser().role === "teacher") openArchiveEditor();
+    if (after === "archive-edit" && isHead(curUser())) openArchiveEditor();
   }
 
   // 访客访问：无需用户名/密码，直接进入无密码的访客空间（最小权限）
@@ -794,9 +799,9 @@
       var owner = p.ownerId === "class" ? "班级" : (M.getUser(App.state, p.ownerId.replace("user:", "")) || {}).name || "同学";
       var actor = M.getUser(App.state, p.actorId);
       var isOwner = p.ownerId === M.ownerOf(uid);
-      var canApprove = p.requiresRole === "teacher" ? user.role === "teacher" : isOwner;
-      var approveLabel = p.requiresRole === "teacher" && user.role === "teacher" ? "确认写入班级记忆" : "确认写入";
-      var needTeacher = p.requiresRole === "teacher" && user.role !== "teacher";
+      var canApprove = p.requiresRole === "teacher" ? isHead(user) : isOwner;
+      var approveLabel = p.requiresRole === "teacher" && isHead(user) ? "确认写入班级记忆" : "确认写入";
+      var needTeacher = p.requiresRole === "teacher" && !isHead(user);
       return '<article class="pending-card" data-pending="' + esc(p.id) + '">' +
         '<div class="pending-ic">' + icon("clock", 17) + "</div>" +
         '<div class="pending-main">' +
@@ -1048,10 +1053,10 @@
           "</div>" +
         "</div>" +
         '<div class="hero-side">' +
-          (user.role === "teacher"
+          (isHead(user)
             ? '<button class="btn btn-light" type="button" data-action="archive-edit">' + icon("edit", 15) + "编辑班级档案</button>"
             : '<button class="btn btn-light" type="button" data-action="archive-edit-as-teacher">' + icon("lock", 15) + "以刘远贺老师身份编辑</button>") +
-          '<small>' + (user.role === "teacher" ? "你是班主任，可维护可信知识底座" : "班级档案由班主任维护，小管家只读引用") + "</small>" +
+          '<small>' + (isHead(user) ? "你是班主任，可维护可信知识底座" : "班级档案由班主任维护，小管家只读引用") + "</small>" +
           '<div class="hero-stats"><div><b>' + info.timetable.days.length + '</b><span>上学日</span></div><div><b>' + periods.length + '</b><span>每日课时</span></div><div><b>' + (info.notices || []).length + '</b><span>有效通知</span></div><div><b>' + (info.events || []).length + '</b><span>近期活动</span></div></div>' +
         "</div>" +
       "</div>" +
@@ -1409,7 +1414,7 @@
     var ttl = isEdit && mem.ttlDays ? mem.ttlDays : 0;
     var ttlOpts = [0, 1, 7, 30, 90, 180].map(function (d) { return '<option value="' + d + '"' + (Number(ttl) === d ? " selected" : "") + ">" + (d === 0 ? "永久保留" : d + " 天后自动遗忘") + "</option>"; }).join("");
     if (ttl && [0, 1, 7, 30, 90, 180].indexOf(Number(ttl)) < 0) ttlOpts += '<option value="' + ttl + '" selected>' + ttl + " 天后自动遗忘</option>";
-    var scopeRow = user.role === "teacher" && !isEdit
+    var scopeRow = isHead(user) && !isEdit
       ? '<label class="field-label">归属<select id="mm-scope" class="select"><option value="personal">我的记忆（仅自己可见）</option><option value="class">班级共享（全员可见）</option></select></label>'
       : '<div class="field-label">归属<span class="mm-fixed">' + (isEdit ? (mem.scope === "class" ? "班级共享（全员可见）" : "我的记忆（仅自己可见）") : "我的记忆（仅自己可见）") + "</span></div>";
     var title = isEdit ? "编辑长期记忆" : "添加一条长期记忆";
@@ -1971,12 +1976,19 @@
   function saveApiKeyFromInput() {
     var inp = document.getElementById("api-key-input");
     var key = inp ? inp.value.trim() : "";
+    var sessionOnly = !!(document.getElementById("api-key-session-only") || {}).checked;
+    App.ui.apiKeySessionOnly = sessionOnly;
     if (!key) {
+      // 已勾选会话模式但留空：用当前内存 Key 降级为“仅本次会话”，并清除持久化副本
+      if (sessionOnly && App.apiKey) {
+        Store.saveKey("");
+        render(); toast("已切换为仅本次会话模式，持久化的 Key 已清除", "ok", 4000);
+        return;
+      }
       if (App.apiKey) { toast("已保存过 Key；如需更换请粘贴新的 Key，或点“清除密钥”", "info"); return; }
       toast("请先粘贴 DeepSeek API Key", "warn"); return;
     }
     if (key.length < 16 || /\s/.test(key)) { toast("这个 Key 看起来不完整（至少 16 位且不含空格）", "warn"); return; }
-    var sessionOnly = !!(document.getElementById("api-key-session-only") || {}).checked;
     if (sessionOnly) {
       Store.saveKey(""); // 清除可能存在的持久化 Key，只保留在内存
       App.apiKey = key;
@@ -2333,12 +2345,12 @@
       App.view = "chat";
       App.ui.scrollChat = true;
       render();
-      // 始终先显示标准登录界面（用户名 + 密码 + 注册按钮），不展示任何预设使用者；
-      // 无账号时界面会提示点“注册新用户”，但不会强制跳到注册页。
-      App.ui.locked = true;
+      // 有密码的用户显示标准登录界面；无密码用户（访客 / 添加同学 / 关闭了密码的账号）
+      // 刷新后直接回到自己的空间，避免被锁在登录页且无入口可进。
       App.ui.loginTarget = "";
       App.ui.loginMode = "login";
       App.ui.loginError = "";
+      App.ui.locked = Auth.hasPassword(App.state, App.state.currentUserId);
       renderLogin();
     } catch (e) {
       console.error(e);

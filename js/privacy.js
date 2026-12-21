@@ -103,7 +103,7 @@
     {
       type: "social_account", token: PH.social,
       apply: function (s, hit) {
-        return s.replace(/((?:QQ号?|微信号?|微信|抖音号|陈知恒书号)\s*(?:是|为|：|:)?\s*)[A-Za-z0-9_-]{5,20}/g, function (m, pre) {
+        return s.replace(/((?:QQ号?|微信号?|微信|抖音号|借书证号|读者证号)\s*(?:是|为|：|:)?\s*)[A-Za-z0-9_-]{5,20}/g, function (m, pre) {
           if (pre.indexOf("已隐藏") >= 0) return m;
           hit(); return pre + PH.social;
         });

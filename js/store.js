@@ -87,6 +87,8 @@
     state.consolidations = Array.isArray(state.consolidations) ? state.consolidations : [];
     state.sessions = state.sessions && typeof state.sessions === "object" ? state.sessions : {};
     state.users.forEach(function (u) {
+      // 角色归一：teacher 仅认可可信班主任账号，杜绝自行声明/篡改提权
+      u.role = (u.id === Config.HEAD_TEACHER_ID && u.role === "teacher") ? "teacher" : "student";
       if (!state.sessions[u.id] || !Array.isArray(state.sessions[u.id].messages)) {
         state.sessions[u.id] = { id: Util.uid("ses"), startedAt: now, messages: [], lastTurn: null };
       }
@@ -199,9 +201,11 @@
         Security.inspect(manualText, { sourceKind: "user" }).decision !== "allow") {
       return { ok: false, error: "导入被拒绝：文件中的边界说明书包含隐私或风险内容。" };
     }
-    // 头像颜色做白名单校验，避免 CSS 注入（如 background-image:url(...)）
+    // 头像颜色做白名单校验，避免 CSS 注入；role 归一到白名单，
+    // 且 teacher 权限只认可信班主任账号，防止导入构造文件提权
     state.users.forEach(function (u) {
       if (typeof u.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(u.color)) u.color = "#64748b";
+      u.role = (u.id === Config.HEAD_TEACHER_ID && u.role === "teacher") ? "teacher" : "student";
     });
     var report = { total: state.memories.length, imported: 0, droppedPii: 0, droppedSafety: 0, droppedPending: state.pending.length };
     var now = Date.now();

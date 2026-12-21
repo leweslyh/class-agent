@@ -306,6 +306,13 @@
     return hit ? hit.role : "student";
   }
 
+  // 可信班主任：班级档案/班级共享记忆的维护权限只绑定预设班主任账号，
+  // 不能凭用户自声明的 role 判定（否则注册“老师”即可越权）。
+  var HEAD_TEACHER_ID = "u_liuyuanhe";
+  function isHeadTeacher(user) {
+    return !!(user && user.id === HEAD_TEACHER_ID && user.role === "teacher");
+  }
+
   return {
     DEFAULT_CLASS_INFO: DEFAULT_CLASS_INFO,
     DEFAULT_MANUAL: DEFAULT_MANUAL,
@@ -315,6 +322,8 @@
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     REGISTER_IDENTITIES: REGISTER_IDENTITIES,
     identityRole: identityRole,
+    HEAD_TEACHER_ID: HEAD_TEACHER_ID,
+    isHeadTeacher: isHeadTeacher,
     MEMORY_TYPES: MEMORY_TYPES,
     PATH_LABELS: PATH_LABELS,
     SCOPE_LABELS: SCOPE_LABELS,
