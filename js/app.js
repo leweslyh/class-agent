@@ -220,15 +220,31 @@
         '<button class="btn btn-ghost" type="button" data-action="login-mode-login">返回登录</button>';
       footHTML = "密码只在本机以 PBKDF2-SHA256 派生保存，不写入导出文件；本地锁用于防止他人随手打开，不等同于服务端账号安全。";
     } else {
-      title = "登录";
-      formHTML =
-        '<p class="login-hint">' + (registered.length ? "请输入用户名与密码。预设使用者（季侯笙 / 黎知然 / 谷一凡 / 刘远贺老师）初始密码统一为 123456，登录后请尽快修改。" : "还没有账号，请点下方“注册新用户”。") + "</p>" +
-        '<input type="text" id="login-name" class="login-input" autocomplete="username" placeholder="用户名 / 姓名" />' +
-        '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="密码" />';
-      actionHTML =
-        '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("lock", 15) + "登录</button>" +
-        '<button class="btn btn-ghost" type="button" data-action="login-mode-register">' + icon("user-plus", 15) + "注册新用户</button>";
-      footHTML = "本地账号仅保存在本浏览器，不展示预设使用者；忘记密码可在设置页为当前用户重设，或注册一个新用户。";
+      var targetUser = App.ui.loginTarget
+        ? (App.state.users.find(function (u) { return u.id === App.ui.loginTarget; }) || null)
+        : null;
+      if (targetUser) {
+        // 切换用户 / 锁屏 / 以老师身份编辑：目标用户已确定，只需输入密码
+        title = "验证密码";
+        formHTML =
+          '<p class="login-hint">正在切换到 <b>' + esc(targetUser.name) + "</b>，请输入该账号的密码。</p>" +
+          '<div class="login-target">' + avatarHTML(targetUser) + "<span>" + esc(targetUser.name) + '</span><small>' + esc(targetUser.title || (targetUser.role === "teacher" ? "班主任" : "同学")) + "</small></div>" +
+          '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="密码" />';
+        actionHTML =
+          '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("lock", 15) + "进入</button>" +
+          '<button class="btn btn-ghost" type="button" data-action="login-switch-other">' + icon("users", 15) + "切换其他用户</button>";
+        footHTML = "此界面仅校验目标账号密码；如需用其他账号进入，请点“切换其他用户”重新输入用户名与密码。";
+      } else {
+        title = "登录";
+        formHTML =
+          '<p class="login-hint">' + (registered.length ? "请输入用户名与密码。预设使用者（季侯笙 / 黎知然 / 谷一凡 / 刘远贺老师）初始密码统一为 123456，登录后请尽快修改。" : "还没有账号，请点下方“注册新用户”。") + "</p>" +
+          '<input type="text" id="login-name" class="login-input" autocomplete="username" placeholder="用户名 / 姓名" />' +
+          '<input type="password" id="login-password" class="login-input" autocomplete="current-password" placeholder="密码" />';
+        actionHTML =
+          '<button class="btn btn-primary" type="button" data-action="login-submit">' + icon("lock", 15) + "登录</button>" +
+          '<button class="btn btn-ghost" type="button" data-action="login-mode-register">' + icon("user-plus", 15) + "注册新用户</button>";
+        footHTML = "本地账号仅保存在本浏览器，不展示预设使用者；忘记密码可在设置页为当前用户重设，或注册一个新用户。";
+      }
     }
     root.innerHTML =
       '<div class="login-overlay"><div class="login-card" role="dialog" aria-modal="true" aria-label="登录">' +
@@ -240,7 +256,8 @@
       "</div></div>";
     trapFocus(root.querySelector(".login-card"));
     setTimeout(function () {
-      var i = document.getElementById(isRegister ? "login-new-name" : "login-name");
+      var i = isRegister ? document.getElementById("login-new-name")
+        : (App.ui.loginTarget ? document.getElementById("login-password") : document.getElementById("login-name"));
       if (i) i.focus();
     }, 40);
   }
@@ -289,12 +306,17 @@
         M.getSession(App.state, newId);
       }
     } else {
-      var loginName = String((document.getElementById("login-name") || {}).value || "").trim();
       var loginPwd = (document.getElementById("login-password") || {}).value || "";
-      user = App.state.users.find(function (u) { return u.name === loginName && Auth.hasPassword(App.state, u.id); });
+      if (App.ui.loginTarget) {
+        // 目标用户已确定（切换用户/锁屏/老师编辑）：只校验密码
+        user = App.state.users.find(function (u) { return u.id === App.ui.loginTarget && Auth.hasPassword(App.state, u.id); });
+      } else {
+        var loginName = String((document.getElementById("login-name") || {}).value || "").trim();
+        user = App.state.users.find(function (u) { return u.name === loginName && Auth.hasPassword(App.state, u.id); });
+      }
       if (!user) { fail("用户不存在或密码错误"); return; }
       var ok = await Auth.verifyPassword(App.state, user.id, loginPwd);
-      if (!ok) { fail("用户不存在或密码错误"); return; }
+      if (!ok) { fail("密码错误，请重试"); return; }
     }
     App.state.currentUserId = user.id;
     App.ui.locked = false;
@@ -2028,6 +2050,13 @@
       if (act === "toggle-user-menu") { ev.stopPropagation(); App.ui.userMenuOpen = !App.ui.userMenuOpen; renderSidebar(); return; }
       if (act === "switch-user") { switchUser(actionEl.dataset.user); return; }
       if (act === "login-submit") { submitLogin(); return; }
+      if (act === "login-switch-other") {
+        App.ui.loginTarget = "";
+        App.ui.loginError = "";
+        App.ui.afterLoginAction = "";
+        renderLogin();
+        return;
+      }
       if (act === "login-mode-login") { setLoginMode("login"); return; }
       if (act === "login-mode-register") { setLoginMode("register"); return; }
       if (act === "lock-screen") { lockScreen(); return; }
