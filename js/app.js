@@ -21,6 +21,8 @@
     apiKey: "",
     asrKey: "",
     device: null,
+    renderedView: "",   // 上次渲染的视图：同视图内更新不重放入场动画
+    renderedMsgIds: {}, // 已入场过的消息 id：避免每次 render 重放 msgIn 动画导致整页闪动
     ui: {
       chatSending: false,
       memoryFilter: "all",
@@ -431,18 +433,20 @@
   // ============================================================
   App.render = function () {
     if (!App.state) return;
+    var view = document.getElementById("view");
+    var viewChanged = App.renderedView !== App.view;
+    App.renderedView = App.view;
     renderSidebar();
     renderTopbar();
-    var view = document.getElementById("view");
     if (App.view === "chat") view.innerHTML = chatView();
     else if (App.view === "memory") view.innerHTML = memoryView();
     else if (App.view === "archive") view.innerHTML = archiveView();
     else if (App.view === "security") view.innerHTML = securityView();
     else if (App.view === "settings") view.innerHTML = settingsView();
     else view.innerHTML = chatView();
+    // 只在真正切换视图时重放入场动画；同视图内的问答/状态更新不重放，避免整页闪动
     view.classList.remove("view-enter");
-    void view.offsetWidth;
-    view.classList.add("view-enter");
+    if (viewChanged) { void view.offsetWidth; view.classList.add("view-enter"); }
     if (App.view === "chat") {
       if (App.ui.scrollChat) { scrollChatBottom(); App.ui.scrollChat = false; }
       else { var sc = document.getElementById("chat-scroll"); if (sc) sc.scrollTop = sc.scrollHeight; }
@@ -588,12 +592,15 @@
 
   function messageHTML(msg, user) {
     var t = hhmm(msg.at);
+    // 只有首次出现的消息带入场动画；重复 render 不再重放，消除问答时的整页闪动
+    var animClass = App.renderedMsgIds[msg.id] ? "" : " msg-enter";
+    App.renderedMsgIds[msg.id] = 1;
     if (msg.role === "user") {
       var redacted = msg.meta && msg.meta.redacted;
       var unsafe = msg.meta && msg.meta.unsafe;
       var images = (msg.meta && msg.meta.images) || [];
       var imgs = images.length ? '<div class="bubble-images">' + images.map(function (im) { return '<img src="' + esc(im.dataUrl) + '" alt="' + esc(im.name || "图片") + '" />'; }).join("") + "</div>" : "";
-      return '<div class="msg msg-user">' +
+      return '<div class="msg msg-user' + animClass + '">' +
         '<div class="msg-body"><div class="bubble">' + imgs + (msg.content ? U.mdToHtml(msg.content) : "") +
           (redacted ? '<span class="bubble-tag">' + icon("lock", 11) + " 已脱敏</span>" : "") +
           (unsafe ? '<span class="bubble-tag danger">' + icon("shield", 11) + " 未执行</span>" : "") +
@@ -607,7 +614,7 @@
     var bubbleContent = streaming
       ? U.mdToHtml(msg.content + '<span class="stream-caret"></span>')
       : U.mdToHtml(msg.content);
-    return '<div class="msg msg-ai" data-msg-id="' + esc(msg.id) + '">' +
+    return '<div class="msg msg-ai' + animClass + '" data-msg-id="' + esc(msg.id) + '">' +
       '<div class="msg-av">' + avatarHTML(BOT_USER, "avatar-sm avatar-bot") + "</div>" +
       '<div class="msg-body"><div class="bubble">' + bubbleContent + "</div>" +
       memOpsHTML(meta.ops) +

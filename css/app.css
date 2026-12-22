@@ -268,7 +268,8 @@ a { color: var(--jade); }
 .chip-recall .chip-ic { background: var(--violet-soft); color: var(--violet); }
 .welcome-note { display: flex; align-items: center; gap: 5px; margin-top: 13px; font-size: 10.5px; color: var(--faint); line-height: 1.5; }
 
-.msg { display: flex; gap: 9px; margin-bottom: 15px; animation: msgIn .26s cubic-bezier(.2, .7, .2, 1) both; }
+.msg { display: flex; gap: 9px; margin-bottom: 15px; }
+.msg.msg-enter { animation: msgIn .26s cubic-bezier(.2, .7, .2, 1) both; }
 .msg-user { justify-content: flex-end; }
 .msg-body { max-width: 79%; min-width: 0; }
 .msg-user .msg-body { display: flex; flex-direction: column; align-items: flex-end; }
