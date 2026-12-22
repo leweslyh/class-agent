@@ -283,6 +283,17 @@ a { color: var(--jade); }
 /* 流式输出光标 */
 .stream-caret { display: inline-block; width: 2px; height: 1em; margin-left: 2px; background: var(--jade); vertical-align: -0.15em; animation: caret-blink 1s steps(2, start) infinite; }
 @keyframes caret-blink { to { visibility: hidden; } }
+/* 语音识别进度条：录音 / 上传 / 云端转换 */
+.asr-status { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 8px 11px; border: 1px solid #f0c9bf; border-radius: 10px; background: var(--coral-soft, #fff4f0); color: var(--coral-600, #c2410c); font-size: 12px; }
+.asr-status.asr-uploading, .asr-status.asr-converting { border-color: #b8ddd4; background: #eaf7f3; color: var(--jade-700, #0f766e); }
+.asr-status b { font-weight: 700; }
+.asr-status .asr-sub { margin-left: auto; color: var(--muted); font-size: 11px; }
+.asr-spin { width: 14px; height: 14px; flex-shrink: 0; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: asr-spin .8s linear infinite; }
+.asr-recording .asr-spin { animation: asr-pulse 1.1s ease-in-out infinite; border-right-color: currentColor; border-radius: 50%; }
+@keyframes asr-spin { to { transform: rotate(360deg); } }
+@keyframes asr-pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.82); } }
+.composer-tool.cloud-busy { background: #eaf7f3; border-color: #b8ddd4; color: var(--jade-700); }
+.composer-tool.cloud-busy svg { animation: asr-spin 1.1s linear infinite; }
 /* 设置页工具清单 */
 .tool-catalog { margin-top: 12px; display: grid; gap: 10px; }
 .tool-group b { display: block; margin-bottom: 6px; font-size: 12px; color: var(--muted); }

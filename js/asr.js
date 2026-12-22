@@ -115,7 +115,9 @@
           signal: ctrl ? ctrl.signal : undefined
         });
       } catch (e) { clearTimeout(timer); return Promise.reject(e); }
+      if (opts.onStatus) opts.onStatus("cloud-upload"); // 已发出上传请求
       return p.then(function (resp) {
+        if (opts.onStatus) opts.onStatus("cloud-converting"); // 服务端识别中
         if (!resp.ok) {
           return resp.text().catch(function () { return ""; }).then(function (t) {
             throw new Error("HTTP " + resp.status + (t ? "：" + t.slice(0, 160) : ""));
@@ -161,8 +163,11 @@
       releaseMic();
       var blob = new Blob(chunks, { type: recorderMime });
       chunks = [];
-      if (blob.size < 200) return; // 几乎没录到声音
-      if (opts.onStatus) opts.onStatus("cloud");
+      if (blob.size < 200) {
+        if (opts.onResult) opts.onResult("", "none"); // 没录到声音也要收尾，避免界面卡在“识别中”
+        return;
+      }
+      if (opts.onStatus) opts.onStatus("cloud-prepare"); // 转 WAV、上传准备
       transcribe(blob, opts.apiKey, opts).then(function (text) {
         settle(text, "cloud");
       }).catch(function (err) {

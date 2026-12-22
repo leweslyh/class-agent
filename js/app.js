@@ -41,6 +41,7 @@
       pendingImages: [],
       voiceListening: false,
       voiceBase: "",
+      asrPhase: "", // recording / uploading / converting / "" —— 语音上传云端全过程可见
       recognition: null,
       asrController: null,
       asrSource: "",
@@ -706,12 +707,17 @@
           (msgs.length ? "" : welcomeHTML(user)) + msgsHTML + typing +
         "</div>" +
         '<form class="composer" id="composer" autocomplete="off">' +
+          (App.ui.asrPhase ? '<div class="asr-status asr-' + esc(App.ui.asrPhase) + '" role="status" aria-live="polite">' +
+            '<span class="asr-spin"></span><b>' + (App.ui.asrPhase === "recording" ? "正在录音…" : (App.ui.asrPhase === "uploading" ? "正在上传语音到云端…" : "云端正在转换为文字…")) + "</b>" +
+            '<span class="asr-sub">' + (App.ui.asrPhase === "recording"
+              ? (App.asrKey ? "说完点麦克风停止，本地与云端同时识别" : "说完点麦克风停止")
+              : "识别完成后文字会自动填入输入框，请勿关闭页面") + "</span></div>" : "") +
           (App.ui.pendingImages.length ? '<div class="attach-row">' + App.ui.pendingImages.map(function (im, i) {
             return '<div class="attach-thumb"><img src="' + esc(im.dataUrl) + '" alt="' + esc(im.name || "图片") + '" /><button type="button" class="attach-remove" data-action="remove-image" data-index="' + i + '" aria-label="移除图片">' + icon("x", 12) + "</button></div>";
           }).join("") + "</div>" : "") +
           '<div class="composer-box">' +
             '<div class="composer-tools">' +
-              '<button type="button" class="composer-tool' + (App.ui.voiceListening ? " listening" : "") + '" data-action="toggle-voice" title="' + (App.ui.voiceListening ? "停止语音输入" : "语音输入") + '" aria-label="语音输入">' + icon("mic", 17) + "</button>" +
+              '<button type="button" class="composer-tool' + (App.ui.voiceListening ? " listening" : "") + ((App.ui.asrPhase === "uploading" || App.ui.asrPhase === "converting") ? " cloud-busy" : "") + '" data-action="toggle-voice" title="' + (App.ui.voiceListening ? "停止语音输入" : (App.ui.asrPhase ? "云端识别进行中…" : "语音输入")) + '" aria-label="语音输入">' + icon("mic", 17) + "</button>" +
               '<button type="button" class="composer-tool" data-action="pick-image" title="添加图片" aria-label="添加图片">' + icon("image", 17) + "</button>" +
             "</div>" +
             '<textarea id="composer-input" rows="1" maxlength="500" placeholder="' + esc(placeholder) + '" aria-label="输入消息"' + (App.ui.chatSending ? " disabled" : "") + ">" + esc(App.ui.composerDraft || "") + "</textarea>" +
@@ -1762,6 +1768,7 @@
     }
     App.ui.voiceBase = App.ui.composerDraft || "";
     App.ui.voiceListening = true;
+    App.ui.asrPhase = "recording"; // 录音中：对话框附近显示“正在录音…”
     App.ui.asrSource = hasCloud ? "双通道竞速" : "本地识别";
     render();
 
@@ -1771,14 +1778,17 @@
       url: Config.ASR.url,
       model: Config.ASR.model,
       onStart: function (native, cloud) {
-        if (!native && !cloud) { App.ui.voiceListening = false; render(); }
+        if (!native && !cloud) { App.ui.voiceListening = false; App.ui.asrPhase = ""; render(); }
       },
       onInterim: function (text, source) {
         setDraftAndInput(App.ui.voiceBase + text);
       },
       onStatus: function (s) {
+        // 阶段推进：录音中 →（用户停止）→ 准备上传 → 上传中 → 云端转换中
         if (s === "native") App.ui.asrSource = "本地识别中…";
-        else if (s === "cloud") App.ui.asrSource = "云端识别中…";
+        else if (s === "cloud-prepare") { App.ui.asrPhase = "uploading"; App.ui.asrSource = "正在准备上传语音…"; render(); }
+        else if (s === "cloud-upload") { App.ui.asrPhase = "uploading"; App.ui.asrSource = "正在上传语音到云端…"; render(); }
+        else if (s === "cloud-converting") { App.ui.asrPhase = "converting"; App.ui.asrSource = "云端正在转换为文字…"; render(); }
         else if (s === "no-key") App.ui.asrSource = "本地识别";
       },
       onResult: function (text, source) {
@@ -1786,6 +1796,7 @@
         App.ui.voiceListening = false;
         App.ui.asrController = null;
         App.ui.asrSource = "";
+        App.ui.asrPhase = ""; // 全过程结束，清除标识
         if (text) {
           setDraftAndInput(App.ui.voiceBase + text);
           render();
@@ -1797,6 +1808,11 @@
         }
       },
       onError: function (msg) {
+        App.ui.voiceListening = false;
+        App.ui.asrController = null;
+        App.ui.asrSource = "";
+        App.ui.asrPhase = "";
+        render();
         toast(msg, "warn", 4500);
       }
     });
@@ -1805,10 +1821,18 @@
   function stopVoice() {
     if (App.ui.asrController) {
       try { App.ui.asrController.stop(); } catch (e) {}
-      App.ui.asrController = null;
+      // 不置空 controller：竞速的云端转写在 stop() 后异步进行，结果回调还要用它收尾
     }
     App.ui.voiceListening = false;
-    App.ui.asrSource = "";
+    // 若配置了云端 Key 且已经在录音，进入上传/转换阶段，等待 onStatus/onResult 推进；
+    // 否则（纯本地识别）直接结束。
+    if (App.asrKey && App.ui.asrPhase === "recording") {
+      App.ui.asrPhase = "uploading";
+      App.ui.asrSource = "正在上传语音到云端…";
+    } else if (!App.asrKey) {
+      App.ui.asrPhase = "";
+      App.ui.asrSource = "";
+    }
     render();
   }
   function pickImage() {
