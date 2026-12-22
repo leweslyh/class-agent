@@ -1251,3 +1251,45 @@ test("班级档案更新后，离线问答同步反映新老师姓名（不再�
   assert.match(r.reply, /王强/);
   assert.equal(r.reply.includes("刘远贺老师"), false);
 });
+
+// ============================================================
+// 15. 班主任对话式修改课程表
+// ============================================================
+test("applyClassEdit 支持课表：将周一第二节课由数学改成语文", () => {
+  const info = JSON.parse(JSON.stringify(Config.DEFAULT_CLASS_INFO));
+  let r = Archive.applyClassEdit(info, "将周一第二节课改成语文课");
+  assert.equal(r.ok, true);
+  assert.equal(r.field, "周一第2节课");
+  assert.equal(r.before, "数学");
+  assert.equal(r.after, "语文");
+  const mon = info.timetable.days.find(d => d.day === "周一");
+  assert.equal(mon.subjects[1], "语文");
+
+  r = Archive.applyClassEdit(info, "周三第五节由体育改成美术");
+  assert.equal(r.ok, true);
+  assert.equal(info.timetable.days.find(d => d.day === "周三").subjects[4], "美术");
+
+  r = Archive.applyClassEdit(info, "周五下午第一节改为阅读");
+  assert.equal(r.ok, true);
+  assert.equal(info.timetable.days.find(d => d.day === "周五").subjects[4], "阅读"); // 下午第一节=第5节
+});
+
+test("班主任对话改课表：端到端 + 学生无权 + 问答反映新课表", async () => {
+  const s = fresh();
+  const t = "将周一第二节课改成语文课";
+  const r = Memory.handleExplicit(s, t, {
+    now: NOW, userId: "u_liuyuanhe", privacy: Privacy.analyze(t), security: Security.inspect(t, { sourceKind: "user" })
+  });
+  assert.ok(r && r.command === "class_edit");
+  assert.ok(/已更新班级档案/.test(r.reply));
+  assert.equal(s.classInfo.timetable.days.find(d => d.day === "周一").subjects[1], "语文");
+  // 学生无权
+  const before = JSON.stringify(s.classInfo);
+  Memory.handleExplicit(s, "把周一第二节改成体育", {
+    now: NOW, userId: "u_jihousheng", privacy: Privacy.analyze("把周一第二节改成体育"), security: Security.inspect("把周一第二节改成体育", { sourceKind: "user" })
+  });
+  assert.equal(JSON.stringify(s.classInfo), before);
+  // 问答反映新课表（周一第二节应是语文）
+  const q = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "周一第二节是什么课？", now: NOW });
+  assert.match(q.reply, /语文/);
+});

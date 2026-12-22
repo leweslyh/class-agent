@@ -169,6 +169,30 @@
   function applyClassEdit(info, text) {
     var s = String(text || "").trim();
     info = info || {};
+
+    // ---- 课程表：周一~周五 第N节（上午/下午）改成某科目 ----
+    // 支持“将周一第二节课改成语文课”“周三由数学换成语文”“周五下午第一节改为阅读”
+    var dayWords = { "一": "周一", "二": "周二", "三": "周三", "四": "周四", "五": "周五", "六": "周六", "日": "周日", "天": "周日" };
+    var tm = s.match(/(?:把|将)?\s*(?:课程表|课表里?的?|时间表)?\s*(周[一二三四五六日天]|星期[一二三四五六日天])\s*(上午|下午)?\s*(?:第)?\s*([一二三四五六1-6])\s*节(?:课)?\s*(?:由\s*[^，。；,.;!?！？\n]{1,12}?\s*)?(?:改成|改为|换成|调整为|调成|是|为|=)\s*([^，。；,.;!?！？\n]{1,12})/);
+    if (tm) {
+      var dayName = dayWords[tm[1].replace(/^(周|星期)/, "")];
+      var dayIdx = dayName ? DAY_NAMES.indexOf(dayName) : -1;
+      var periodBase = parseInt(tm[3], 10) || ({ 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 }[tm[3]] || 0);
+      // “下午第一节”= 第五节课；上午直接按节次
+      var period = tm[2] === "下午" ? periodBase + 4 : periodBase;
+      var claim = tm[4].replace(/课$/, "").trim();
+      // 科目匹配：取最长的已知科目，避免“劳动实践”被“劳动”截断
+      var sub = SUBJECTS.filter(function (x) { return claim.indexOf(x) >= 0; })
+        .sort(function (a, b) { return b.length - a.length; })[0];
+      var days = (info.timetable && info.timetable.days) || [];
+      var day = days[dayIdx];
+      if (day && day.subjects && period >= 1 && period <= day.subjects.length && sub) {
+        var before = day.subjects[period - 1];
+        day.subjects[period - 1] = sub;
+        return { ok: true, field: dayName + "第" + period + "节课", before: before, after: sub, official: before };
+      }
+    }
+
     // 统一抽取“把 X 改成/换成/改为 Y”或“X 是/为 Y”
     var m = s.match(/(?:把|将)?\s*(班主任|语文老师|数学老师|英语老师|科学老师|音乐老师|美术老师|信息技术老师|体育老师|班长|副班长|学习委员|劳动委员|体育委员|生活委员|文艺委员|语文课代表|数学课代表|英语课代表|科学课代表|图书管理员|教室|班级人数|班主任办公室|答疑时间)\s*(?:改成|改为|换成|改到|调到|是|为|=)\s*([^，。；,.;!?！？\n]{1,30})/);
     if (!m) return { ok: false };
