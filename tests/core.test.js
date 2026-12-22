@@ -1477,9 +1477,9 @@ test("在线模式：模型失败时降级为本地应答（正则仅作兜底�
 // ============================================================
 // 19. Function Calling 工具系统
 // ============================================================
-test("工具注册表：12 个工具、分组清晰、OpenAI tools 格式正确", () => {
+test("工具注册表：13 个工具、分组清晰、OpenAI tools 格式正确", () => {
   const defs = ToolsReg.definitions();
-  assert.equal(defs.length, 12);
+  assert.equal(defs.length, 13);
   defs.forEach(d => {
     assert.equal(d.type, "function");
     assert.ok(d.function.name && d.function.description && d.function.parameters);
@@ -1508,7 +1508,7 @@ test("Function Calling：模型发起 lookup_person → 本地执行 → 结果�
   };
   const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "刘程玥是谁", now: NOW, llm: mock });
   assert.equal(round, 2, "应经过两轮：工具调用 + 最终回答");
-  assert.equal(capturedTools.length, 12);
+  assert.equal(capturedTools.length, 13);
   assert.ok(toolMsg && toolMsg.tool_call_id === "c1");
   const result = JSON.parse(toolMsg.content);
   assert.equal(result.ok, true);
@@ -1734,4 +1734,46 @@ test("ASR.race：用户停止后云端转写被调用并返回结果", async () 
   assert.ok(result, "用户停止后应产生结果");
   assert.equal(result.source, "cloud");
   assert.equal(result.text, "云端识别结果");
+});
+
+// ============================================================
+// 24. list_memories：完整清单 vs search_memory 相关性检索
+// ============================================================
+test("list_memories 返回完整班级共享清单，数量与 memory_stats 一致", () => {
+  const s = fresh();
+  // 统计口径
+  const stats = Memory.memoryStats(s, "u_jihousheng", NOW);
+  // 新增一条与任何查询都不相关的班级共享记忆，验证 search 会漏、list 不漏
+  Memory.addManual(s, "u_liuyuanhe", { content: "教室后墙有一盆绿萝需要每周浇水", scope: "class" }, { now: NOW, userId: "u_liuyuanhe" });
+  const ctx = { state: s, userId: "u_jihousheng", now: NOW };
+  const list = ToolsReg.execute("list_memories", ctx, { scope: "class" });
+  assert.equal(list.ok, true);
+  assert.ok(list.data.count >= 2, "list 应返回全部班级共享记忆");
+  assert.ok(list.data.items.some(m => m.content.includes("绿萝")), "list 不应漏掉不相关的记忆");
+  // search 按相关性，可能漏掉
+  const search = ToolsReg.execute("search_memory", ctx, { query: "绿萝" });
+  assert.ok(search.data.some(m => m.content.includes("绿萝")));
+  // 数量口径一致：list 的 classCount 应等于 stats 的 class（因为 list 用 listAccessible 同样过滤）
+  const stats2 = Memory.memoryStats(s, "u_jihousheng", NOW);
+  assert.equal(list.data.classCount, stats2.class, "list 的班级共享数量应与统计口径一致");
+});
+
+test("memory_stats 工具不回传 session 全文噪音", () => {
+  const s = fresh();
+  const ctx = { state: s, userId: "u_jihousheng", now: NOW };
+  const r = ToolsReg.execute("memory_stats", ctx, {});
+  assert.equal(r.ok, true);
+  assert.equal(r.data.session, undefined, "不应回传完整会话");
+  assert.ok(typeof r.data.class === "number");
+  assert.ok(/list_memories/.test(r.data.note));
+});
+
+test("函数定义中包含 list_memories 且说明区分全量与检索", async () => {
+  const defs = ToolsReg.definitions().map(d => d.function);
+  const list = defs.find(f => f.name === "list_memories");
+  assert.ok(list, "应有 list_memories 工具");
+  assert.match(list.description, /完整清单/);
+  assert.ok(list.parameters.properties.scope);
+  const search = defs.find(f => f.name === "search_memory");
+  assert.match(search.description, /不是完整清单/);
 });

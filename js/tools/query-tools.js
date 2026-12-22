@@ -15,8 +15,19 @@
 
   var schemas = [
     {
+      name: "list_memories",
+      description: "列出当前同学可见的全部长期记忆（本人私有 + 班级共享），按 scope 过滤，返回完整清单。问“有几条记忆 / 共享记忆有哪些 / 列出来 / 全部记忆”时调用。注意：这是完整清单，不按相关性筛选，与 search_memory 不同。",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["all", "personal", "class"], description: "all=全部可见，personal=仅本人私有，class=仅班级共享" }
+        },
+        required: []
+      }
+    },
+    {
       name: "search_memory",
-      description: "检索当前同学可见的长期记忆（本人私有 + 班级共享）。想知道“我以前说过什么 / 我记得什么 / 关于某事的安排”时调用。",
+      description: "按相关性检索长期记忆（本人私有 + 班级共享），只返回最相关的少数几条，不是完整清单。想知道“关于某事的安排 / 我以前说过什么”等具体话题时调用；若要查数量或列全部，请用 list_memories。",
       parameters: {
         type: "object",
         properties: { query: { type: "string", description: "要检索的关键词或问题" } },
@@ -46,6 +57,30 @@
   function run(ctx, name, args) {
     args = args || {};
     var state = ctx.state, now = ctx.now;
+    if (name === "list_memories") {
+      var scope = args.scope || "all";
+      var opts = { now: now };
+      if (scope === "personal" || scope === "class") opts.scope = scope;
+      var list = Memory.listAccessible(state, ctx.userId, opts);
+      // 完整清单：不按相关性筛选、不截断。个人记忆仅本人，班级共享对所有人可见。
+      var items = list.map(function (m) {
+        return {
+          id: m.id, title: m.title, content: m.content,
+          scope: m.scope, ownerId: m.ownerId, type: m.type,
+          importance: m.importance,
+          expiresAt: m.expiresAt || null
+        };
+      });
+      return {
+        ok: true,
+        data: {
+          scope: scope, count: items.length,
+          personalCount: items.filter(function (x) { return x.ownerId !== "class"; }).length,
+          classCount: items.filter(function (x) { return x.ownerId === "class"; }).length,
+          items: items
+        }
+      };
+    }
     if (name === "search_memory") {
       var q = String(args.query || "");
       var rows = Memory.retrieve(state, ctx.userId, q, { now: now, limit: 5, touch: true });

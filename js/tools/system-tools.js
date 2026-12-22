@@ -41,7 +41,15 @@
       return { ok: true, data: { counts: m.counts, message: m.message }, op: { kind: "maintain", text: "已维护记忆" } };
     }
     if (name === "memory_stats") {
-      return { ok: true, data: Memory.memoryStats(state, userId, now) };
+      var st = Memory.memoryStats(state, userId, now);
+      // 只回传干净统计字段，剔除 session 全文等噪音，避免模型把历史消息误当记忆
+      return { ok: true, data: {
+        total: st.total, personal: st.personal, class: st.class,
+        pending: st.pending, expiring: st.expiring,
+        byPath: st.byPath, ops: st.ops,
+        capacity: st.capacity,
+        note: "这是数量统计。若要列出具体内容（如班级共享记忆有哪些），请调用 list_memories。"
+      } };
     }
     return { ok: false, error: "未知系统工具：" + name };
   }
