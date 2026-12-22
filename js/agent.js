@@ -7,12 +7,12 @@
  * ============================================================ */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./util.js"), require("./privacy.js"), require("./security.js"), require("./memory.js"), require("./responder.js"), require("./llm.js"));
+    module.exports = factory(require("./util.js"), require("./privacy.js"), require("./security.js"), require("./memory.js"), require("./responder.js"), require("./llm.js"), require("./tools/registry.js"), require("./config.js"));
   } else {
     root.CK = root.CK || {};
-    root.CK.Agent = factory(root.CK.Util, root.CK.Privacy, root.CK.Security, root.CK.Memory, root.CK.Responder, root.CK.LLM);
+    root.CK.Agent = factory(root.CK.Util, root.CK.Privacy, root.CK.Security, root.CK.Memory, root.CK.Responder, root.CK.LLM, root.CK.Tools.Registry, root.CK.Config);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function (Util, Privacy, Security, Memory, Responder, LLM) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Util, Privacy, Security, Memory, Responder, LLM, Tools, Config) {
   "use strict";
 
   function compactOps(ops) {
@@ -156,6 +156,7 @@
     var recallTouched = false;
     var changedIds = [];
     var llmError = null;
+    var toolCallsLog = []; // Function Calling 调用记录，供界面透明展示
 
     // 4) 显式指令路径：同步变更。传 safeText（已脱敏）并注入已算好的闸门结果，
     //    避免未脱敏原文通过更正目标等字段落盘。原文只在上文短暂存在。
@@ -236,19 +237,59 @@
       if (shouldCallLLM) {
         var chatFn = opts.llm.chat || LLM.chat;
         var chatMessages = LLM.buildMessages(state, userId, now, safeText, session.messages.slice(0, -1), retrieved);
-        return Promise.resolve().then(function () {
-          return chatFn({
-            apiKey: opts.llm.apiKey, model: opts.llm.model || "deepseek-flash",
-            fallbackModels: opts.llm.fallbackModels || [], url: opts.llm.url,
-            timeoutMs: opts.llm.timeoutMs,
-            messages: chatMessages, temperature: 0.4, maxTokens: 700
+        var toolDefs = Tools ? Tools.definitions() : [];
+        var toolCtx = {
+          state: state, userId: userId, now: now, user: user,
+          isHead: Config.isHeadTeacher(user), privacy: privacy, security: security
+        };
+
+        // Function Calling 循环：模型发起工具调用 → 本地执行（权限/安全闸门）→ 结果回灌 → 模型组织回答
+        function callLLM(messages, tools) {
+          return Promise.resolve().then(function () {
+            return chatFn({
+              apiKey: opts.llm.apiKey, model: opts.llm.model || "deepseek-flash",
+              fallbackModels: opts.llm.fallbackModels || [], url: opts.llm.url,
+              timeoutMs: opts.llm.timeoutMs, tools: tools,
+              messages: messages, temperature: 0.4, maxTokens: 700
+            });
+          }).catch(function (e) { return { ok: false, error: e && e.message ? e.message : String(e) }; });
+        }
+        function runRounds(messages, round) {
+          if (round > 3) return callLLM(messages, []); // 超过轮次强制纯回答
+          return callLLM(messages, toolDefs).then(function (res) {
+            if (!res || !res.ok) return res;
+            var calls = res.toolCalls || [];
+            if (!calls.length) return res; // 没有工具调用：最终回答
+            // 追加 assistant 的 tool_calls 消息（OpenAI 格式）
+            messages = messages.concat([{
+              role: "assistant",
+              content: res.content || null,
+              tool_calls: calls.map(function (c) {
+                return { id: c.id, type: "function", function: { name: c.name, arguments: c.argumentsRaw || JSON.stringify(c.arguments) } };
+              })
+            }]);
+            // 逐个执行工具并回灌结果
+            return calls.reduce(function (p, c) {
+              return p.then(function () {
+                var result = Tools.execute(c.name, toolCtx, c.arguments);
+                toolCallsLog.push({ name: c.name, args: c.arguments, ok: result.ok, error: result.error || null, group: result.group });
+                // 收集工具产生的 ops 用于界面展示
+                if (result.op) ops.push(result.op);
+                if (result.data && result.data.reply) trace.push({ stage: "tool", status: result.ok ? "ok" : "blocked", text: c.name, detail: result.data.reply });
+                messages = messages.concat([{
+                  role: "tool", tool_call_id: c.id,
+                  content: JSON.stringify({ ok: result.ok, error: result.error || null, data: result.data || null })
+                }]);
+              });
+            }, Promise.resolve()).then(function () { return runRounds(messages, round + 1); });
           });
-        }).catch(function (e) { return { ok: false, error: e && e.message ? e.message : String(e) }; }).then(function (res) {
-          if (res && res.ok && res.content) {
-            reply = res.content;
+        }
+
+        return runRounds(chatMessages, 1).then(function (res) {
+          if (res && res.ok && (res.content || toolCallsLog.length)) {
+            reply = res.content || "（工具已执行，但没有生成文字回答。）";
             mode = "llm";
-            intent = "llm_answer";
-            // 本轮若有本地记忆写入，附上确定性回执（模型只负责组织回答，不声称写入）
+            intent = toolCallsLog.length ? "llm_tool_call" : "llm_answer";
             if (hadBlockingOp) {
               var receipt = ops.filter(function (o) { return ["add", "update", "delete", "reinforce", "pending"].indexOf(o.kind) >= 0; })
                 .map(function (o) { return o.text || o.kind; });
@@ -295,19 +336,21 @@
         id: Util.uid("msg"), role: "assistant", content: finalReply, at: now + 1, userId: userId,
         meta: {
           mode: finalMode, ops: safeOps, events: summarizeEvents(trace), recalled: recalledCompact,
-          changedMemoryIds: changed, intent: finalIntent, privacy: !!privacy.hasSensitive
+          changedMemoryIds: changed, intent: finalIntent, privacy: !!privacy.hasSensitive,
+          toolCalls: toolCallsLog.length ? toolCallsLog.slice() : undefined
         }
       });
       session.lastTurn = {
         at: now, mode: finalMode, events: summarizeEvents(trace), ops: safeOps, recalled: recalledCompact,
         intent: finalIntent, reply: finalReply,
-        securityLevel: security.level, privacySummary: privacy.summary || ""
+        securityLevel: security.level, privacySummary: privacy.summary || "",
+        toolCalls: toolCallsLog.length ? toolCallsLog.slice() : undefined
       };
       trimSession(session);
       return {
         reply: finalReply, memOps: ops, events: trace, recalled: recalledCompact, mode: finalMode,
         privacy: privacy, security: security, intent: finalIntent, path: (explicitResult && explicitResult.handled) ? "explicit" : "auto",
-        llmError: llmError
+        llmError: llmError, toolCalls: toolCallsLog.slice()
       };
     }
   }

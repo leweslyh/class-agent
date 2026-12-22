@@ -6,7 +6,7 @@
 (function () {
   "use strict";
   var C = window.CK;
-  var U = C.Util, P = C.Privacy, S = C.Security, A = C.Archive, M = C.Memory, R = C.Responder, AG = C.Agent, Store = C.Store, Config = C.Config, ASR = C.ASR;
+  var U = C.Util, P = C.Privacy, S = C.Security, A = C.Archive, M = C.Memory, R = C.Responder, AG = C.Agent, Store = C.Store, Config = C.Config, ASR = C.ASR, ToolsReg = C.Tools && C.Tools.Registry;
   var esc = U.esc;
   var BOT_USER = { name: "班级小管家", avatar: "管", color: "#0f766e" };
   var Auth = C.Auth;
@@ -599,12 +599,14 @@
         '</div><div class="msg-meta">' + esc(user.name) + " · " + t + (images.length ? " · " + images.length + " 张图片" : "") + "</div></div></div>";
     }
     var meta = msg.meta || {};
-    var modeTag = meta.mode === "llm" ? "在线模型" : (meta.mode === "explicit" ? "明确指令 · 同步" : (meta.mode === "blocked" ? "安全护栏" : "本地应答"));
+    var modeTag = meta.intent === "llm_tool_call" ? "在线模型 · 工具调用" : (meta.mode === "llm" ? "在线模型" : (meta.mode === "explicit" ? "明确指令 · 同步" : (meta.mode === "blocked" ? "安全护栏" : "本地应答")));
+    var toolTag = (meta.toolCalls && meta.toolCalls.length)
+      ? '<span class="mode-tag tool-tag" title="' + esc(meta.toolCalls.map(function (c) { return c.name + (c.ok ? "" : "（未获准）"); }).join("、")) + '">工具 ' + meta.toolCalls.length + '</span>' : "";
     return '<div class="msg msg-ai">' +
       '<div class="msg-av">' + avatarHTML(BOT_USER, "avatar-sm avatar-bot") + "</div>" +
       '<div class="msg-body"><div class="bubble">' + U.mdToHtml(msg.content) + "</div>" +
       memOpsHTML(meta.ops) +
-      '<div class="msg-meta">班级小管家 · ' + t + ' · <span class="mode-tag">' + modeTag + "</span></div></div></div>";
+      '<div class="msg-meta">班级小管家 · ' + t + ' · <span class="mode-tag">' + modeTag + "</span>" + toolTag + "</div></div></div>";
   }
 
   function welcomeHTML(user) {
@@ -1371,6 +1373,21 @@
             "</div>" +
             '<div class="privacy-note">' + icon("shield-check", 14) + "<span><b>隐私说明：</b>语音只有在你点麦克风后才录制；本地识别完全在浏览器内完成，云端识别会把这段录音发给硅基流动。识别结果留在输入框可编辑，不自动发送、不写入长期记忆。</span></div>" +
           "</section>" +
+
+          (ToolsReg ? (function () {
+            var catalog = ToolsReg.catalog();
+            var groups = catalog.map(function (g) {
+              return '<div class="tool-group"><b>' + esc(g.group) + '</b><div class="tool-list">' + g.tools.map(function (t) {
+                return '<code class="tool-chip" title="' + esc(t.description) + '">' + esc(t.name) + "</code>";
+              }).join("") + "</div></div>";
+            }).join("");
+            return '<section class="panel setting-card">' +
+              '<div class="ar-head"><h3>' + icon("zap", 17) + ' 工具（Function Calling）</h3><span class="badge badge-muted">' + ToolsReg.names.length + ' 个</span></div>' +
+              '<div class="model-status local"><span class="model-orb">' + icon("zap", 22) + "</span>" +
+              "<div><b>在线模型通过工具调用本地能力</b><p>连接大模型后，对话由模型判定意图并发起工具调用；所有工具都在本地执行，继续受隐私、安全与权限闸门约束。工具定义集中在 <code>js/tools/</code>，分文件便于理解和修改。</p></div></div>" +
+              '<div class="tool-catalog">' + groups + "</div>" +
+              "</section>";
+          })() : "") +
 
           '<section class="panel setting-card">' +
             '<div class="ar-head"><h3>' + icon("brain", 17) + ' 记忆策略</h3><span class="ar-note">明确指令路径始终开启，保证同步生效</span></div>' +

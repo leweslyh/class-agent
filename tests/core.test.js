@@ -11,6 +11,7 @@ const Seed = require("../js/seed.js");
 const Memory = require("../js/memory.js");
 const Responder = require("../js/responder.js");
 const LLM = require("../js/llm.js");
+const ToolsReg = require("../js/tools/registry.js");
 const Agent = require("../js/agent.js");
 const Auth = require("../js/auth.js");
 const Store = require("../js/store.js");
@@ -1470,4 +1471,78 @@ test("在线模式：模型失败时降级为本地应答（正则仅作兜底�
   assert.equal(r.mode, "offline");
   assert.equal(r.llmError, "请求超时");
   assert.ok(r.reply.length > 0, "降级后仍要有答案");
+});
+
+// ============================================================
+// 19. Function Calling 工具系统
+// ============================================================
+test("工具注册表：12 个工具、分组清晰、OpenAI tools 格式正确", () => {
+  const defs = ToolsReg.definitions();
+  assert.equal(defs.length, 12);
+  defs.forEach(d => {
+    assert.equal(d.type, "function");
+    assert.ok(d.function.name && d.function.description && d.function.parameters);
+    assert.equal(d.function.parameters.type, "object");
+  });
+  const names = ToolsReg.names;
+  ["search_memory", "lookup_person", "query_class_info", "add_memory", "update_memory", "delete_memory", "edit_class_profile", "approve_pending", "wipe_my_data", "consolidate_session", "run_maintenance", "memory_stats"].forEach(n => assert.ok(names.includes(n), n + " 应注册"));
+  const groups = ToolsReg.catalog().map(g => g.group);
+  assert.ok(groups.includes("查询") && groups.includes("记忆变更") && groups.includes("系统维护"));
+});
+
+test("Function Calling：模型发起 lookup_person → 本地执行 → 结果回灌 → 模型回答", async () => {
+  const s = fresh();
+  let round = 0, capturedTools = null, toolMsg = null;
+  const mock = {
+    apiKey: "sk-test-key-1234567890",
+    chat: async (p) => {
+      round++;
+      if (round === 1) {
+        capturedTools = p.tools;
+        return { ok: true, content: "", toolCalls: [{ id: "c1", name: "lookup_person", arguments: { query: "刘程玥" } }] };
+      }
+      toolMsg = p.messages.find(m => m.role === "tool");
+      return { ok: true, content: "根据工具结果，刘程玥是30号同学。", toolCalls: [] };
+    }
+  };
+  const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "刘程玥是谁", now: NOW, llm: mock });
+  assert.equal(round, 2, "应经过两轮：工具调用 + 最终回答");
+  assert.equal(capturedTools.length, 12);
+  assert.ok(toolMsg && toolMsg.tool_call_id === "c1");
+  const result = JSON.parse(toolMsg.content);
+  assert.equal(result.ok, true);
+  assert.equal(result.data.name, "刘程玥");
+  assert.equal(r.mode, "llm");
+  assert.equal(r.intent, "llm_tool_call");
+  assert.equal(r.toolCalls.length, 1);
+  assert.equal(r.toolCalls[0].name, "lookup_person");
+});
+
+test("Function Calling：学生调用 edit_class_profile 被权限闸门拒绝", async () => {
+  const s = fresh();
+  let round = 0;
+  const mock = {
+    apiKey: "sk-test-key-1234567890",
+    chat: async (p) => {
+      round++;
+      if (round === 1) return { ok: true, content: "", toolCalls: [{ id: "c1", name: "edit_class_profile", arguments: { instruction: "把班主任改成王强" } }] };
+      const toolMsg = p.messages.find(m => m.role === "tool");
+      const result = JSON.parse(toolMsg.content);
+      return { ok: true, content: result.ok ? "已改" : "抱歉，你没有权限修改班级档案。", toolCalls: [] };
+    }
+  };
+  const before = s.classInfo.teacher;
+  const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "把班主任改成王强", now: NOW, llm: mock });
+  assert.equal(s.classInfo.teacher, before, "档案不应被学生改");
+  assert.equal(r.toolCalls[0].ok, false);
+  assert.match(r.toolCalls[0].error, /权限不足/);
+});
+
+test("Function Calling：模型工具调用失败时降级为本地应答", async () => {
+  const s = fresh();
+  const mock = { apiKey: "sk-test-key-1234567890", chat: async () => ({ ok: false, error: "网络失败" }) };
+  const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "今天下午有什么课？", now: NOW, llm: mock });
+  assert.equal(r.mode, "offline");
+  assert.equal(r.llmError, "网络失败");
+  assert.ok(r.reply.length > 0);
 });
