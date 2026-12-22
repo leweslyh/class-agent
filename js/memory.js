@@ -315,7 +315,7 @@
     }
 
     // 3) 班级职务（含不再担任）
-    m = raw.match(/^我(?:现在)?不(?:再)?(?:是|担任|当)([^，。；！？\s]{1,16}?(?:委员|班长|副班长|课代表|管理员|小组长|组长|队长))(?:了)?$/);
+    m = raw.match(/^我(?:现在)?不(?:再)?(?:是|担任|当)([^，。；！？\s]{0,16}?(?:委员|班长|副班长|课代表|管理员|小组长|组长|队长))(?:了)?$/);
     if (m) {
       out.push(buildCandidate({
         op: "delete", slot: "role", type: "role", title: "班级职务", content: "", matchValue: cleanObject(m[1]),
@@ -323,7 +323,7 @@
       }));
       return out;
     }
-    m = raw.match(/^我(?:现在|目前)?(?:是|担任|当)([^，。；！？\s]{1,16}?(?:委员|班长|副班长|课代表|管理员|小组长|组长|队长))(?:了)?$/);
+    m = raw.match(/^我(?:现在|目前)?(?:是|担任|当)([^，。；！？\s]{0,16}?(?:委员|班长|副班长|课代表|管理员|小组长|组长|队长))(?:了)?$/);
     if (m) {
       var role = cleanObject(m[1]);
       out.push(buildCandidate({
@@ -998,8 +998,8 @@
       var resolved = resolveDeleteTargets(state, userId, target, now, opts.sessionId);
       if (resolved.permissionDenied) {
         logAudit(state, {
-          at: now, action: "reject_permission", path: "explicit", scope: "class", ownerId: "class", audience: "all",
-          title: "越权删除被拒绝", summary: "同学试图删除班级共享记忆「" + resolved.title + "」，仅班主任可修改",
+          at: now, action: "reject_permission", path: "explicit", scope: "personal", ownerId: owner, audience: owner,
+          title: "越权删除被拒绝", summary: "你试图删除班级共享记忆「" + resolved.title + "」，仅班主任可修改",
           status: "blocked", risk: "permission"
         }, actorOf(user));
         pushEvent("explicit", "blocked", "明确指令 · 权限不足", "班级共享记忆只有班主任能修改");
@@ -2086,9 +2086,19 @@
       // 用消息发生的时刻解析“明天/本周X”等相对时间，而不是整理时刻，
       // 否则延迟整理会把日程到期日整体后移。
       var msgTime = (msg.at && msg.at <= now) ? msg.at : now;
-      var extracted = extract(msg.content || "", { now: msgTime, explicit: false });
+      // 安全闸门：被判为 confirm/block 的消息不能靠“整理本次会话”绕过写入覆盖旧记忆
+      if (msg.meta && (msg.meta.blocked || msg.meta.securityDecision === "block" || msg.meta.securityDecision === "confirm")) {
+        record.skipped += 1; return;
+      }
+      var msgPrivacy = Privacy.analyze(msg.content || "");
+      var msgSecurity = Security.inspect(msg.content || "", { sourceKind: "user" });
+      if (msgSecurity.decision !== "allow") { record.skipped += 1; return; }
+      var extracted = extract(msgPrivacy.sanitized || "", { now: msgTime, explicit: false });
       extracted.candidates.forEach(function (cand) {
         if (cand.op === "delete") return;
+        // 候选二次核验（与自动路径一致），防止变形措辞绕过
+        var cSec = Security.inspect(cand.content || "", { sourceKind: "user" });
+        if (cSec.decision !== "allow") { record.skipped += 1; return; }
         var cls = Archive.findConflict(cand.content, state.classInfo);
         if (cls.isClassFact) { record.skipped += 1; return; }
         var res = upsertCandidate(state, cand, {
@@ -2162,8 +2172,13 @@
     var keepSession = !!opts.keepSession;
 
     var keptMem = [];
+    var forgottenTexts = [];
     (state.memories || []).forEach(function (m) {
-      if (m.ownerId === owner) removed.memories += 1; else keptMem.push(m);
+      if (m.ownerId === owner) {
+        removed.memories += 1;
+        // 收集被删记忆的明文（含标题与修订），用于级联擦除会话里的残留
+        memoryForgottenTexts(m).forEach(function (t) { forgottenTexts.push(t); });
+      } else keptMem.push(m);
     });
     state.memories = keptMem;
 
@@ -2194,6 +2209,9 @@
 
     if (!keepSession) {
       state.sessions[userId] = { id: Util.uid("ses"), startedAt: now, messages: [], lastTurn: null };
+    } else {
+      // 保留会话时也要擦除已删记忆的明文残留，否则“被遗忘权”不完整
+      scrubSessions(state, owner, forgottenTexts);
     }
     logAudit(state, {
       at: now, action: "wipe", path: "manual", scope: "personal", ownerId: owner, audience: owner,

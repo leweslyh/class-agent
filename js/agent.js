@@ -113,7 +113,9 @@
       id: Util.uid("msg"), role: "user", content: safeText, at: now, userId: userId,
       meta: {
         privacy: privacy.labels || [], redacted: !!privacy.hasSensitive,
-        unsafe: security.decision === "block", explicit: false, consolidated: false, changedMemoryIds: []
+        unsafe: security.decision === "block",
+        blocked: security.decision !== "allow", securityDecision: security.decision,
+        explicit: false, consolidated: false, changedMemoryIds: []
       }
     };
     session.messages.push(userMsg);

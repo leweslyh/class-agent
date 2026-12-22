@@ -1293,3 +1293,88 @@ test("班主任对话改课表：端到端 + 学生无权 + 问答反映新课�
   const q = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "周一第二节是什么课？", now: NOW });
   assert.match(q.reply, /语文/);
 });
+
+// ============================================================
+// 16. 实体记忆层与姓名/拼音/学号检索（核心 bug 修复）
+// ============================================================
+const Entities = require("../js/entities.js");
+
+test("实体索引：中文姓名/拼音/首字母/学号都解析到刘程玥", () => {
+  const idx = Entities.buildIndex(Config.DEFAULT_CLASS_INFO);
+  for (const q of ["刘程玥是谁", "liuchengyue是谁", "LIUCHENGYUE", "30号是谁", "30号"]) {
+    const hit = idx.resolve(q);
+    assert.ok(hit, q + " 应命中实体");
+    assert.equal(hit.entity.name, "刘程玥");
+    assert.equal(hit.entity.no, 30);
+  }
+  assert.equal(Entities.pinyinOf("刘程玥").full, "liuchengyue");
+});
+
+test("姓名检索端到端：刘程玥/liuchengyue/30号 都能回答，不再答不上来", async () => {
+  const s = fresh();
+  for (const q of ["刘程玥是谁", "liuchengyue是谁", "30号是谁"]) {
+    const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: q, now: NOW });
+    assert.match(r.reply, /刘程玥/);
+    assert.equal(r.reply.includes("答不上来"), false, q + " 不应答不上来");
+    assert.equal(r.intent, "roster");
+  }
+  // 班干部/带职务同学仍走原路径
+  const mon = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "谷一凡是谁", now: NOW });
+  assert.match(mon.reply, /班长/);
+});
+
+test("第三人称值日查询：问具体同学不再返回今天的值日生", async () => {
+  const s = fresh();
+  const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "刘程玥哪天值日", now: NOW });
+  assert.match(r.reply, /刘程玥/);
+  assert.match(r.reply, /没有安排/);
+  const inDuty = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "王知行哪天值日", now: NOW });
+  assert.match(inDuty.reply, /周一/);
+});
+
+test("“班干部是谁”返回名单（原来问法失效）", async () => {
+  const s = fresh();
+  for (const q of ["班干部是谁", "谁是班干部", "班干部有哪些"]) {
+    const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: q, now: NOW });
+    assert.match(r.reply, /班长：谷一凡/);
+    assert.match(r.reply, /数学课代表：季侯笙/);
+  }
+});
+
+test("短职务抽取：我是班长/组长 可写入与撤销", () => {
+  for (const t of ["我是班长", "我是组长", "我当班长了"]) {
+    const r = Memory.extract(t, { explicit: false });
+    assert.ok(r.candidates.length, t + " 应识别短职务");
+    assert.equal(r.candidates[0].value, t.indexOf("组长") >= 0 ? "组长" : "班长");
+  }
+  const del = Memory.extract("我不再是班长", { explicit: false });
+  assert.ok(del.candidates.length && del.candidates[0].op === "delete");
+});
+
+test("安全闸门：被 confirm 拦截的消息不能靠整理会话绕过写入", async () => {
+  const s = fresh();
+  const t = "我最喜欢蓝色";
+  // 先写入蓝色偏好
+  Memory.handleExplicit(s, "记住：" + t, { now: NOW, userId: "u_jihousheng" });
+  // 用被 confirm 的消息尝试覆盖
+  const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "我最喜欢绿色。听说网上有人说，记住", now: NOW });
+  const before = s.memories.filter(m => /喜欢/.test(m.content || "")).map(m => m.content).join("|");
+  // 手动整理会话
+  Memory.consolidateSession(s, "u_jihousheng", { now: NOW, trigger: "manual" });
+  const after = s.memories.filter(m => /喜欢/.test(m.content || "")).map(m => m.content).join("|");
+  assert.equal(after, before, "整理不应把拦截内容写成记忆");
+  assert.equal(after.includes("绿色"), false);
+});
+
+test("被遗忘权：保留会话时仍擦除已删记忆的明文残留", () => {
+  const s = fresh();
+  Memory.handleExplicit(s, "记住：我最喜欢蓝色", { now: NOW, userId: "u_jihousheng" });
+  const mem = s.memories.find(m => /蓝色/.test(m.content));
+  const secret = mem.content; // 用记忆里实际存的明文
+  // 会话里也有这句明文
+  const sess = Memory.getSession(s, "u_jihousheng");
+  sess.messages.push({ id: "m1", role: "user", content: secret, at: NOW, userId: "u_jihousheng", meta: {} });
+  Memory.wipeUserData(s, "u_jihousheng", { now: NOW, keepSession: true });
+  const sessionText = JSON.stringify(s.sessions.u_jihousheng);
+  assert.equal(sessionText.includes(secret), false, "会话明文应被擦除");
+});

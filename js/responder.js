@@ -6,12 +6,12 @@
  * ============================================================ */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./util.js"), require("./privacy.js"), require("./archive.js"), require("./memory.js"));
+    module.exports = factory(require("./util.js"), require("./privacy.js"), require("./archive.js"), require("./memory.js"), require("./entities.js"));
   } else {
     root.CK = root.CK || {};
-    root.CK.Responder = factory(root.CK.Util, root.CK.Privacy, root.CK.Archive, root.CK.Memory);
+    root.CK.Responder = factory(root.CK.Util, root.CK.Privacy, root.CK.Archive, root.CK.Memory, root.CK.Entities);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function (Util, Privacy, Archive, Memory) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Util, Privacy, Archive, Memory, Entities) {
   "use strict";
 
   var DAY_NAMES = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
@@ -189,6 +189,22 @@
       }
       return { reply: "这周的值日表里没有你的名字。值日按学号顺序轮流，每天 2 人，一周轮换一次。", intent: "duty", sources: ["值日安排"] };
     }
+    // 第三人称“某人哪天值日”：先做实体解析，遍历整周值日表
+    if (Entities && /(谁|哪天|什么时候|几号).{0,10}值日|值日.{0,10}(谁|哪天|什么时候)/.test(s) && !/我.*值日/.test(s)) {
+      var idx = Entities.buildIndex(info);
+      var hit = idx.resolve(s);
+      if (hit && hit.entity.type === "student") {
+        var person = hit.entity.name;
+        var days = (info.duty.days || []).filter(function (d) { return d.students.indexOf(person) >= 0; });
+        if (days.length) {
+          return { reply: person + "本周值日：" + days.map(function (d) {
+            var i = d.students.indexOf(person);
+            return d.day + "（" + (i === 0 ? "擦黑板、整理讲台" : "扫地、倒垃圾、关灯关窗") + "）";
+          }).join("、") + "。16:00 开始，16:30 前完成并请班主任检查。", intent: "duty", sources: ["值日安排"] };
+        }
+        return { reply: person + "这周的值日表里没有安排。值日按学号顺序轮流，每天 2 人，一周轮换一次。", intent: "duty", sources: ["值日安排"] };
+      }
+    }
     if (askRule && !dq) {
       return { reply: "值日规则：" + info.duty.rule, intent: "duty", sources: ["值日安排"] };
     }
@@ -211,7 +227,12 @@
         return { reply: "你在班级里是" + mine.map(function (m) { return m.role + "，" + m.duty; }).join("；另外还是") + "。", intent: "monitor", sources: ["班干部与课代表"] };
       }
     }
-    if (/班干部|班委/.test(s) && !/(谁是|是谁|哪位)/.test(s)) {
+    // “班干部是谁/谁是班干部/班干部有哪些”都应返回名单；仅当问具体岗位/人名时才走下面精确匹配
+    var listAsk = /班干部|班委/.test(s) && (
+      /有哪些|都有谁|名单|都有哪几个|是谁|谁是|哪位/.test(s) &&
+      !/(班长|副班长|学习委员|劳动委员|体育委员|生活委员|文艺委员|课代表|图书管理员|收作业|管班费)/.test(s)
+    );
+    if (listAsk) {
       return {
         reply: "班干部与课代表：\n" + (info.monitors || []).map(function (m) { return "· " + m.role + "：" + m.name; }).join("\n"),
         intent: "monitor", sources: ["班干部与课代表"]
@@ -365,6 +386,38 @@
     return null;
   }
 
+  /* 学生/老师实体查询：姓名、拼音、首字母、学号、职务、值日。
+   * 把“谁是谁”这类问题路由到结构化实体索引，而不是依赖记忆词法打分。 */
+  function rosterQuery(text, info, now) {
+    var s = String(text || "").trim();
+    // 只对“是谁/是谁呀/什么人/介绍一下/哪个同学/几号”等人物问句或裸姓名触发，避免误伤课表查询
+    var asksPerson = /(是谁|是谁呀|谁是|什么人|什么职务|干什么的|介绍一下|哪个同学|几号同学|是谁？)/.test(s) ||
+      /^\d{1,2}号(同学)?(是谁)?[？?]?$/.test(s);
+    if (!asksPerson) return null;
+    var idx = Entities.buildIndex(info);
+    var hit = idx.resolve(s);
+    if (!hit) return null;
+    var e = hit.entity;
+    var parts = [];
+    if (e.type === "teacher") {
+      parts.push(e.name + "老师是" + (e.subject || "任课") + "老师");
+      var t = (info.teachers || []).find(function (x) { return x.name === e.name; });
+      if (t && t.note) parts.push(t.note);
+      return { reply: parts.join("。") + "。", intent: "roster", sources: ["班级档案·任课老师"] };
+    }
+    // 学生
+    var head = e.name + "是" + (e.no ? "第" + e.no + "号" : "") + (e.role ? e.role : e.identity);
+    parts.push(head);
+    if (e.role) {
+      var mon = (info.monitors || []).find(function (m) { return m.name === e.name; });
+      if (mon && mon.duty) parts.push("职责：" + mon.duty);
+    }
+    if (e.dutyDays.length) parts.push("本周值日：" + e.dutyDays.join("、"));
+    var cls = (info.students || []).find(function (st) { return st.name === e.name; });
+    if (cls && cls.identity === "学生" && !e.role && !e.dutyDays.length) parts.push("是班里的一员");
+    return { reply: parts.join("。") + "。", intent: "roster", sources: ["班级档案·学生名单"] };
+  }
+
   function answerClass(text, state, userId, now, extraMemories) {
     var info = state.classInfo;
     var user = Memory.getUser(state, userId);
@@ -404,6 +457,9 @@
     if (ba) return ba;
     var sch = scheduleQuery(s, info, now, user);
     if (sch) return sch;
+    // 实体查询兜底：姓名/拼音/学号/职务查人（放在专用查询之后，避免误伤）
+    var roster = rosterQuery(s, info, now);
+    if (roster) return roster;
     return null;
   }
 
