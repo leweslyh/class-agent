@@ -1546,3 +1546,34 @@ test("Function Calling：模型工具调用失败时降级为本地应答", asyn
   assert.equal(r.llmError, "网络失败");
   assert.ok(r.reply.length > 0);
 });
+
+// ============================================================
+// 20. 回归：提问不能被当成修改指令
+// ============================================================
+test("提问不能被当成档案修改：语文课代表是谁 / 班长是谁 / 周一第二节是什么课", async () => {
+  const info = JSON.parse(JSON.stringify(Config.DEFAULT_CLASS_INFO));
+  for (const q of ["语文课代表是谁", "语文课代表是谁？", "班长是谁", "语文课代表是谁呀", "周一第二节是什么课", "班主任是谁"]) {
+    assert.equal(Archive.applyClassEdit(info, q).ok, false, q + " 不应触发档案修改");
+  }
+  assert.equal(info.teacher, Config.DEFAULT_CLASS_INFO.teacher);
+  assert.equal(info.monitors.find(m => m.role === "语文课代表").name, "陈知恒");
+});
+
+test("班主任问“语文课代表是谁”应回答人名，不修改档案", async () => {
+  const s = fresh();
+  const before = s.classInfo.monitors.find(m => m.role === "语文课代表").name;
+  const r = await Agent.handleMessage({ state: s, userId: "u_liuyuanhe", rawText: "语文课代表是谁", now: NOW });
+  assert.match(r.reply, /陈知恒/);
+  assert.equal(r.intent !== "explicit_class_edit", true, "不能是修改意图");
+  assert.equal(s.classInfo.monitors.find(m => m.role === "语文课代表").name, before, "档案不能被改");
+});
+
+test("明确修改指令仍生效：把语文课代表改成李明 / 将周一第二节课改成语文课", async () => {
+  const s = fresh();
+  let r = await Agent.handleMessage({ state: s, userId: "u_liuyuanhe", rawText: "把语文课代表改成李明", now: NOW });
+  assert.equal(r.intent, "explicit_class_edit");
+  assert.equal(s.classInfo.monitors.find(m => m.role === "语文课代表").name, "李明");
+  r = await Agent.handleMessage({ state: s, userId: "u_liuyuanhe", rawText: "将周一第二节课改成语文课", now: NOW });
+  assert.equal(r.intent, "explicit_class_edit");
+  assert.equal(s.classInfo.timetable.days.find(d => d.day === "周一").subjects[1], "语文");
+});

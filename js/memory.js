@@ -964,7 +964,11 @@
 
     // 班主任对话式修改班级档案（班级长期记忆）：仅可信班主任可用，学生无此权限。
     // 放在 parseExplicit 之前，因为“把班主任改成王强”不属于个人记忆指令。
-    if (Config.isHeadTeacher(user)) {
+    // 但必须先排除问句——“语文课代表是谁 / 周一第二节是什么课”是提问，绝不能当修改。
+    var questionAsk = /[？?]\s*$/.test(rawText) ||
+      /(是谁|谁是|是什么|什么是|哪天|哪个|哪些|哪里|在哪|多少|几点|怎么|为什么|吗|呢)[？?]?\s*$/.test(rawText) ||
+      /^(谁|什么|哪|怎么|为什么)/.test(rawText);
+    if (!questionAsk && Config.isHeadTeacher(user)) {
       var classEdit = Archive.applyClassEdit(state.classInfo, rawText);
       if (classEdit.ok) {
         logAudit(state, {
