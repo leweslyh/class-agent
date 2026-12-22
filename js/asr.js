@@ -132,14 +132,16 @@
 
   /* 双通道竞速：本地浏览器识别 + 硅基流动云端识别同时启动。
    * 谁先给出有效文本谁胜出，调用 onResult(text, source) 写入输入框；
-   * 胜出后停止另一路并释放麦克风。返回控制器，stop() 可主动结束。
+   * 胜出后停止另一路并释放麦克风。用户点“停止”时：本地通道给不出最终结果，
+   * 就把已录音频交给云端转写，保证“在线识别真的能用”。
    * opts: { apiKey, onStart, onInterim(text, source), onResult(text, source), onStatus(msg), onError(msg), maxSeconds, url, model }
    */
   function race(opts) {
     opts = opts || {};
-    var settled = false;
-    var stopped = false;
-    var nativeRec = null, recorder = null, stream = null, chunks = [], maxTimer = null;
+    var settled = false;      // 已有结果胜出
+    var userStopped = false;  // 用户主动停止
+    var cloudDone = false;    // 云端已处理过音频（避免重复转写）
+    var nativeRec = null, recorder = null, stream = null, chunks = [], maxTimer = null, recorderMime = "audio/webm";
 
     function releaseMic() {
       if (stream) { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} stream = null; }
@@ -148,21 +150,34 @@
     function stopNative() {
       if (nativeRec) { try { nativeRec.onresult = nativeRec.onerror = nativeRec.onend = null; nativeRec.stop(); } catch (e) {} nativeRec = null; }
     }
-    function stopCloud() {
+    // 只停止录音，不清空 recorder（onstop 里还要用 mime）
+    function endRecording() {
       clearTimers();
-      if (recorder) {
-        try { if (recorder.state !== "inactive") recorder.stop(); } catch (e) {}
-        recorder = null;
-      }
+      if (recorder && recorder.state !== "inactive") { try { recorder.stop(); } catch (e) {} }
+    }
+    function transcribeChunks() {
+      if (cloudDone) return;
+      cloudDone = true;
       releaseMic();
+      var blob = new Blob(chunks, { type: recorderMime });
+      chunks = [];
+      if (blob.size < 200) return; // 几乎没录到声音
+      if (opts.onStatus) opts.onStatus("cloud");
+      transcribe(blob, opts.apiKey, opts).then(function (text) {
+        settle(text, "cloud");
+      }).catch(function (err) {
+        if (err && err.message === "NO_ASR_KEY") return;
+        if (opts.onError) opts.onError(explainError(err));
+      });
     }
     function settle(text, source) {
       text = String(text || "").trim();
-      if (settled || stopped || !text) return;
+      if (settled || !text) return;
       settled = true;
       clearTimers();
       stopNative();
-      stopCloud();
+      endRecording();
+      releaseMic();
       if (opts.onResult) opts.onResult(text, source);
     }
 
@@ -177,7 +192,7 @@
         nativeRec.maxAlternatives = 1;
         nativeRec.onstart = function () { if (opts.onStatus) opts.onStatus("native"); };
         nativeRec.onresult = function (e) {
-          if (settled || stopped) return;
+          if (settled || userStopped) return;
           var finalText = "", interimText = "";
           for (var i = (e.resultIndex || 0); i < e.results.length; i++) {
             var t = e.results[i][0] && e.results[i][0].transcript || "";
@@ -187,7 +202,7 @@
           else if (interimText && opts.onInterim) opts.onInterim(interimText, "native");
         };
         nativeRec.onerror = function (e) {
-          if (settled || stopped) return;
+          if (settled || userStopped) return;
           if (opts.onStatus) opts.onStatus("native-error:" + ((e && e.error) || "unknown"));
         };
         nativeRec.onend = function () { nativeRec = null; };
@@ -201,28 +216,19 @@
     if (opts.apiKey && canRecord) {
       navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
         .then(function (s) {
-          if (settled || stopped) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+          if (settled || userStopped) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
           stream = s;
           var mime = pickMime();
-          try { recorder = new MediaRecorder(s, mime ? { mimeType: mime, audioBitsPerSecond: 64000 } : undefined); }
+          try { recorder = new MediaRecorder(s, mime ? { mimeType: mime, audioBitsPerSecond: 64000 } : undefined); recorderMime = recorder.mimeType || mime || "audio/webm"; }
           catch (e) { releaseMic(); return; }
           recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
           recorder.onstop = function () {
-            releaseMic();
-            if (settled || stopped) return;
-            var blob = new Blob(chunks, { type: recorder ? (recorder.mimeType || "audio/webm") : "audio/webm" });
-            chunks = [];
-            if (blob.size < 800) return; // 未录到有效声音
-            if (opts.onStatus) opts.onStatus("cloud");
-            transcribe(blob, opts.apiKey, opts).then(function (text) {
-              settle(text, "cloud");
-            }).catch(function (err) {
-              if (err && err.message === "NO_ASR_KEY") return;
-              if (opts.onError) opts.onError(explainError(err));
-            });
+            // 用户停止 或 达到最长时长：把录音交给云端；若已被其他通道胜出则跳过
+            if (settled) { releaseMic(); return; }
+            transcribeChunks();
           };
           recorder.start(250); // 分片，便于中途 stop 也能拿到数据
-          maxTimer = setTimeout(function () { stopCloud(); }, (opts.maxSeconds || ASR.maxSeconds) * 1000);
+          maxTimer = setTimeout(function () { endRecording(); }, (opts.maxSeconds || ASR.maxSeconds) * 1000);
         }).catch(function () { /* 麦克风不可用：本地通道仍可能工作 */ });
     } else if (!opts.apiKey && opts.onStatus) {
       opts.onStatus("no-key");
@@ -231,7 +237,18 @@
     if (opts.onStart) opts.onStart(!!SR, !!(opts.apiKey && canRecord));
 
     return {
-      stop: function () { stopped = true; stopNative(); stopCloud(); },
+      stop: function () {
+        if (settled) return;
+        userStopped = true;
+        stopNative();
+        // 用户停止：若云端可用且有录音，交给云端转写；否则直接结束
+        if (opts.apiKey && recorder && recorder.state !== "inactive") {
+          endRecording(); // 触发 onstop → transcribeChunks
+        } else {
+          clearTimers(); releaseMic();
+          if (opts.onResult) opts.onResult("", "none");
+        }
+      },
       isSettled: function () { return settled; }
     };
   }

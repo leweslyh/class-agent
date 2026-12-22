@@ -1684,3 +1684,54 @@ test("编排层：onChunk 存在时启用流式，onChunk 收到最终回答增�
   assert.equal(streamed, "流式回答");
   assert.equal(r.mode, "llm");
 });
+
+// ============================================================
+// 23. 语音竞速：用户停止时云端必须转写（修复"在线识别不管用"）
+// ============================================================
+test("ASR.race：用户停止后云端转写被调用并返回结果", async () => {
+  // 保存并替换环境
+  const savedFetch = global.fetch;
+  const savedWindow = global.window;
+  const savedNav = global.navigator;
+  const savedMR = global.MediaRecorder;
+  const savedSR = global.SpeechRecognition;
+  const savedWSR = global.webkitSpeechRecognition;
+
+  global.window = {}; // 关闭本地识别通道
+  global.SpeechRecognition = undefined;
+  global.webkitSpeechRecognition = undefined;
+  const fakeStream = { getTracks: () => [{ stop() {} }] };
+  Object.defineProperty(global, "navigator", { value: { mediaDevices: { getUserMedia: async () => fakeStream } }, configurable: true });
+  function FakeMR() {
+    this.state = "inactive";
+    this.mimeType = "audio/webm";
+    this.start = function () { this.state = "recording"; };
+    this.stop = function () {
+      this.state = "inactive";
+      if (this.ondataavailable) this.ondataavailable({ data: new Blob([new Uint8Array(1000)]), size: 1000 });
+      if (this.onstop) this.onstop();
+    };
+  }
+  FakeMR.isTypeSupported = () => true;
+  global.MediaRecorder = FakeMR;
+  global.fetch = async () => ({ ok: true, json: async () => ({ text: "云端识别结果" }) });
+
+  let result = null;
+  const ctrl = ASR.race({
+    apiKey: "sk-test-key",
+    onStart: () => {},
+    onResult: (t, s) => { result = { text: t, source: s }; },
+    onError: (m) => { result = { error: m }; }
+  });
+  await new Promise((r) => setTimeout(r, 50)); // 等 getUserMedia 解析、recorder 建立
+  ctrl.stop();
+  await new Promise((r) => setTimeout(r, 100)); // 等转写 Promise
+
+  // 恢复环境
+  global.fetch = savedFetch; global.window = savedWindow; Object.defineProperty(global, "navigator", { value: savedNav, configurable: true });
+  global.MediaRecorder = savedMR; global.SpeechRecognition = savedSR; global.webkitSpeechRecognition = savedWSR;
+
+  assert.ok(result, "用户停止后应产生结果");
+  assert.equal(result.source, "cloud");
+  assert.equal(result.text, "云端识别结果");
+});

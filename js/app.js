@@ -1782,12 +1782,19 @@
         else if (s === "no-key") App.ui.asrSource = "本地识别";
       },
       onResult: function (text, source) {
-        setDraftAndInput(App.ui.voiceBase + text);
+        text = String(text || "").trim();
         App.ui.voiceListening = false;
         App.ui.asrController = null;
         App.ui.asrSource = "";
-        render();
-        toast("语音已识别（" + (source === "cloud" ? "硅基流动" : "本地浏览器") + "），可修改后再发送", "ok", 3200);
+        if (text) {
+          setDraftAndInput(App.ui.voiceBase + text);
+          render();
+          var label = source === "cloud" ? "硅基流动语音识别" : (source === "native" ? "本地浏览器" : "语音识别");
+          toast("已识别（" + label + "），可修改后再发送", "ok", 3200);
+        } else {
+          render();
+          toast("没有识别到内容，请再试一次", "warn", 3200);
+        }
       },
       onError: function (msg) {
         toast(msg, "warn", 4500);
