@@ -1620,3 +1620,67 @@ test("在线模式：模型先查学号9再改课代表，正确解析为季侯�
   assert.equal(r.toolCalls[0].name, "lookup_person");
   assert.equal(r.toolCalls[1].name, "edit_class_profile");
 });
+
+// ============================================================
+// 22. 流式输出（SSE）
+// ============================================================
+test("LLM 流式：逐块回调 content，拼装完整回答", async () => {
+  const chunks = [
+    'data: {"choices":[{"delta":{"content":"你好"},"finish_reason":null}]}\n\n',
+    'data: {"choices":[{"delta":{"content":"，同学"},"finish_reason":null}]}\n\n',
+    'data: {"choices":[{"delta":{"content":"！"},"finish_reason":"stop"}]}\n\n',
+    'data: [DONE]\n\n'
+  ];
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    body: {
+      getReader: () => {
+        let i = 0;
+        return {
+          read: async () => i < chunks.length ? { done: false, value: Buffer.from(chunks[i++], "utf8") } : { done: true }
+        };
+      }
+    }
+  });
+  let streamed = "";
+  const res = await LLM.chat({ apiKey: "sk-test-key-1234567890", stream: true, onChunk: (t) => { streamed += t; }, messages: [{ role: "user", content: "hi" }] });
+  global.fetch = originalFetch;
+  assert.equal(res.ok, true);
+  assert.equal(res.content, "你好，同学！");
+  assert.equal(streamed, "你好，同学！");
+  assert.equal(res.finishReason, "stop");
+});
+
+test("LLM 流式：拼装 Function Calling 的 tool_calls 增量", async () => {
+  const chunks = [
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"lookup_person","arguments":""}}]},"finish_reason":null}]}\n\n',
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"query\\":"}}]},"finish_reason":null}]}\n\n',
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"刘程玥\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n',
+    'data: [DONE]\n\n'
+  ];
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    body: { getReader: () => { let i = 0; return { read: async () => i < chunks.length ? { done: false, value: Buffer.from(chunks[i++], "utf8") } : { done: true } }; } }
+  });
+  const res = await LLM.chat({ apiKey: "sk-test-key-1234567890", stream: true, messages: [{ role: "user", content: "刘程玥是谁" }] });
+  global.fetch = originalFetch;
+  assert.equal(res.ok, true);
+  assert.equal(res.toolCalls.length, 1);
+  assert.equal(res.toolCalls[0].name, "lookup_person");
+  assert.deepEqual(res.toolCalls[0].arguments, { query: "刘程玥" });
+});
+
+test("编排层：onChunk 存在时启用流式，onChunk 收到最终回答增量", async () => {
+  const s = fresh();
+  let capturedStream = null, streamed = "";
+  const mock = {
+    apiKey: "sk-test-key-1234567890",
+    chat: async (p) => { capturedStream = p.stream; if (p.onChunk) { p.onChunk("流式"); p.onChunk("回答"); } return { ok: true, content: "流式回答", toolCalls: [] }; }
+  };
+  const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "你好", now: NOW, llm: mock, onChunk: (t) => { streamed += t; } });
+  assert.equal(capturedStream, true);
+  assert.equal(streamed, "流式回答");
+  assert.equal(r.mode, "llm");
+});

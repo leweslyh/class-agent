@@ -100,8 +100,63 @@
     return /model\s+(does\s+not\s+exist|not\s+found|not\s+support)|unknown\s+model|模型不存在|supported\s+API\s+model\s+names\s+are/i.test(String(msg || ""));
   }
 
+  /* 解析 SSE 流式响应：逐块回调 content，同时拼装 tool_calls（Function Calling 可流式）。 */
+  function readStream(resp, onDelta) {
+    return new Promise(function (resolve, reject) {
+      if (!resp.body || !resp.body.getReader) { reject(new Error("当前环境不支持流式读取")); return; }
+      var reader = resp.body.getReader();
+      var Decoder = (typeof window !== "undefined" && window.TextDecoder) ? window.TextDecoder : TextDecoder;
+      var decoder = new Decoder();
+      var buffer = "", content = "", finishReason = null, toolMap = {};
+      function finish() {
+        var calls = Object.keys(toolMap).sort(function (a, b) { return a - b; }).map(function (k) {
+          var t = toolMap[k], parsed = {};
+          try { parsed = t.args ? JSON.parse(t.args) : {}; } catch (e) { parsed = {}; }
+          return { id: t.id, name: t.name, arguments: parsed, argumentsRaw: t.args || "{}" };
+        });
+        resolve({ ok: true, content: content.trim(), toolCalls: calls, finishReason: finishReason });
+      }
+      function pump() {
+        reader.read().then(function (r) {
+          if (r.done) { finish(); return; }
+          buffer += decoder.decode(r.value, { stream: true });
+          var lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          lines.forEach(function (line) {
+            line = line.trim();
+            if (line.indexOf("data:") !== 0) return;
+            var data = line.slice(5).trim();
+            if (data === "[DONE]") return;
+            try {
+              var j = JSON.parse(data);
+              var ch = j && j.choices && j.choices[0];
+              var delta = (ch && ch.delta) || {};
+              if (delta.content) { content += delta.content; if (onDelta) onDelta(delta.content); }
+              if (delta.tool_calls) {
+                delta.tool_calls.forEach(function (tc) {
+                  var idx = tc && tc.index != null ? tc.index : 0;
+                  var t = toolMap[idx] || (toolMap[idx] = { id: "", name: "", args: "" });
+                  if (tc.id) t.id = tc.id;
+                  if (tc.function) {
+                    if (tc.function.name) t.name += tc.function.name;
+                    if (tc.function.arguments) t.args += tc.function.arguments;
+                  }
+                });
+              }
+              if (ch && ch.finish_reason) finishReason = ch.finish_reason;
+            } catch (e) { /* 忽略不完整/非 JSON 行 */ }
+          });
+          pump();
+        }).catch(reject);
+      }
+      pump();
+    });
+  }
+
   /**
    * 调用在线模型；失败不抛出，返回 {ok:false,error} 供上层降级到本地应答。
+   * opts.stream=true 时按 SSE 流式返回并逐块调用 opts.onChunk；
+   * 流式与 Function Calling 可同时工作（tool_calls 增量会被拼装）。
    */
   function chat(opts) {
     opts = opts || {};
@@ -128,7 +183,7 @@
             messages: opts.messages,
             temperature: typeof opts.temperature === "number" ? opts.temperature : 0.4,
             max_tokens: opts.maxTokens || 700,
-            stream: false
+            stream: !!opts.stream
           };
           // Function Calling：把工具定义传给模型；为空时不带该字段，保持纯回答兼容
           if (opts.tools && opts.tools.length) body.tools = opts.tools;
@@ -142,13 +197,21 @@
         return Promise.reject(syncErr);
       }
       work = work.then(function (resp) {
-        return resp.json().catch(function () { return {}; }).then(function (j) {
-          if (!resp.ok) {
-            var detail = (j && j.error && j.error.message) || (j && j.message) || ("HTTP " + resp.status);
+        if (!resp.ok) {
+          return resp.text().catch(function () { return ""; }).then(function (t) {
+            var detail = "HTTP " + resp.status + (t ? "：" + t.slice(0, 160) : "");
             var err = new Error(detail);
             err.status = resp.status;
             throw err;
-          }
+          });
+        }
+        if (opts.stream) {
+          return readStream(resp, opts.onChunk).then(function (r) {
+            r.model = model;
+            return r;
+          });
+        }
+        return resp.json().catch(function () { return {}; }).then(function (j) {
           var msg = j && j.choices && j.choices[0] && j.choices[0].message;
           var content = msg && msg.content;
           var toolCalls = msg && Array.isArray(msg.tool_calls) ? msg.tool_calls.map(function (tc) {

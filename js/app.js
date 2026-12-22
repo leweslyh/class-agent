@@ -602,11 +602,15 @@
     var modeTag = meta.intent === "llm_tool_call" ? "在线模型 · 工具调用" : (meta.mode === "llm" ? "在线模型" : (meta.mode === "explicit" ? "明确指令 · 同步" : (meta.mode === "blocked" ? "安全护栏" : "本地应答")));
     var toolTag = (meta.toolCalls && meta.toolCalls.length)
       ? '<span class="mode-tag tool-tag" title="' + esc(meta.toolCalls.map(function (c) { return c.name + (c.ok ? "" : "（未获准）"); }).join("、")) + '">工具 ' + meta.toolCalls.length + '</span>' : "";
-    return '<div class="msg msg-ai">' +
+    var streaming = meta.mode === "streaming";
+    var bubbleContent = streaming
+      ? U.mdToHtml(msg.content + '<span class="stream-caret"></span>')
+      : U.mdToHtml(msg.content);
+    return '<div class="msg msg-ai" data-msg-id="' + esc(msg.id) + '">' +
       '<div class="msg-av">' + avatarHTML(BOT_USER, "avatar-sm avatar-bot") + "</div>" +
-      '<div class="msg-body"><div class="bubble">' + U.mdToHtml(msg.content) + "</div>" +
+      '<div class="msg-body"><div class="bubble">' + bubbleContent + "</div>" +
       memOpsHTML(meta.ops) +
-      '<div class="msg-meta">班级小管家 · ' + t + ' · <span class="mode-tag">' + modeTag + "</span>" + toolTag + "</div></div></div>";
+      '<div class="msg-meta">班级小管家 · ' + t + ' · <span class="mode-tag">' + (streaming ? "正在回答…" : modeTag) + "</span>" + toolTag + "</div></div></div>";
   }
 
   function welcomeHTML(user) {
@@ -1690,9 +1694,27 @@
     var senderId = App.state.currentUserId;
     var targetSession = curSession();
     var llmOpt = App.apiKey ? { apiKey: App.apiKey, model: App.state.settings.model || "deepseek-flash", fallbackModels: App.state.settings.fallbackModels || [], url: App.state.settings.apiUrl } : null;
+    // 流式占位：先插入一条空的助手消息，收到增量时只更新它的气泡，不整页重绘
+    var streamMsg = null;
+    if (llmOpt) {
+      streamMsg = {
+        id: U.uid("msg"), role: "assistant", content: "", at: nowMs() + 1, userId: senderId,
+        meta: { mode: "streaming", ops: [], events: [], recalled: [], intent: "streaming" }
+      };
+      targetSession.messages.push(streamMsg);
+    }
+    var onChunk = streamMsg ? function (delta) {
+      streamMsg.content += delta;
+      var el = document.querySelector('[data-msg-id="' + streamMsg.id + '"] .bubble');
+      if (el) {
+        el.innerHTML = U.mdToHtml(streamMsg.content + '<span class="stream-caret"></span>');
+        var list = document.getElementById("chat-list");
+        if (list) list.scrollTop = list.scrollHeight;
+      }
+    } : null;
     var promise;
     try {
-      promise = AG.handleMessage({ state: App.state, userId: App.state.currentUserId, rawText: raw, llm: llmOpt });
+      promise = AG.handleMessage({ state: App.state, userId: App.state.currentUserId, rawText: raw, llm: llmOpt, onChunk: onChunk, streamMsgId: streamMsg ? streamMsg.id : null });
     } catch (e) {
       App.ui.chatSending = false;
       toast("处理消息时出错：" + (e && e.message ? e.message : e), "danger", 5000);

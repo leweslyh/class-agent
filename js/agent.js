@@ -118,7 +118,14 @@
         explicit: false, consolidated: false, changedMemoryIds: []
       }
     };
-    session.messages.push(userMsg);
+    // 若界面已插入流式占位消息，用户消息必须排在它之前，保持对话顺序正确
+    if (opts.streamMsgId) {
+      var si = session.messages.findIndex(function (m) { return m.id === opts.streamMsgId; });
+      if (si >= 0) session.messages.splice(si, 0, userMsg);
+      else session.messages.push(userMsg);
+    } else {
+      session.messages.push(userMsg);
+    }
 
     // 3) 安全直接拦截：不调用模型、不写入任何记忆
     if (security.decision === "block") {
@@ -238,6 +245,8 @@
             apiKey: opts.llm.apiKey, model: opts.llm.model || "deepseek-flash",
             fallbackModels: opts.llm.fallbackModels || [], url: opts.llm.url,
             timeoutMs: opts.llm.timeoutMs, tools: tools,
+            stream: typeof opts.onChunk === "function",
+            onChunk: opts.onChunk,
             messages: messages, temperature: 0.4, maxTokens: 700
           });
         }).catch(function (e) { return { ok: false, error: e && e.message ? e.message : String(e) }; });
@@ -306,14 +315,23 @@
       var safeOps = compactOps(ops);
       var recalledCompact = compactRecalled(retrieved);
       var changed = changedIds.filter(function (id, i) { return changedIds.indexOf(id) === i; });
-      session.messages.push({
-        id: Util.uid("msg"), role: "assistant", content: finalReply, at: now + 1, userId: userId,
-        meta: {
-          mode: finalMode, ops: safeOps, events: summarizeEvents(trace), recalled: recalledCompact,
-          changedMemoryIds: changed, intent: finalIntent, privacy: !!privacy.hasSensitive,
-          toolCalls: toolCallsLog.length ? toolCallsLog.slice() : undefined
-        }
-      });
+      var assistantMeta = {
+        mode: finalMode, ops: safeOps, events: summarizeEvents(trace), recalled: recalledCompact,
+        changedMemoryIds: changed, intent: finalIntent, privacy: !!privacy.hasSensitive,
+        toolCalls: toolCallsLog.length ? toolCallsLog.slice() : undefined
+      };
+      var streamMsg = opts.streamMsgId ? session.messages.find(function (m) { return m.id === opts.streamMsgId; }) : null;
+      if (streamMsg) {
+        // 复用流式占位消息，避免重复气泡
+        streamMsg.content = finalReply;
+        streamMsg.at = now + 1;
+        streamMsg.meta = assistantMeta;
+      } else {
+        session.messages.push({
+          id: Util.uid("msg"), role: "assistant", content: finalReply, at: now + 1, userId: userId,
+          meta: assistantMeta
+        });
+      }
       session.lastTurn = {
         at: now, mode: finalMode, events: summarizeEvents(trace), ops: safeOps, recalled: recalledCompact,
         intent: finalIntent, reply: finalReply,
