@@ -57,8 +57,15 @@
     // 全部记为“system”，这里统一合并回来。
     var actorId = (actor && actor.actorId) || e.actorId || "system";
     var actorName = (actor && actor.actorName) || e.actorName || "系统";
+    state.audit = state.audit || [];
+    // 审计哈希链：每条记录带上一条的 hash 与自身内容摘要，形成可验证的追加式链。
+    // 旧记录无 hash 时用空串作为链头，保持向后兼容。
+    var prevHash = state.audit.length ? (state.audit[0].hash || "") : "";
+    var seq = (state.audit.length && state.audit[0].seq) ? state.audit[0].seq + 1 : 1;
     var item = {
       id: Util.uid("aud"),
+      seq: seq,
+      prevHash: prevHash,
       at: e.at || Date.now(),
       actorId: actorId,
       actorName: actorName,
@@ -73,10 +80,31 @@
       status: e.status || "ok",
       risk: e.risk || null
     };
-    state.audit = state.audit || [];
+    item.hash = auditHash(item);
     state.audit.unshift(item);
     if (state.audit.length > 500) state.audit.length = 500;
     return item;
+  }
+  // 用记录的核心字段算一个轻量摘要（非加密用途，仅用于检测篡改/缺漏）
+  function auditHash(item) {
+    var core = [item.seq, item.prevHash, item.at, item.actorId, item.action, item.scope, item.ownerId, item.memoryId || "", item.title, item.summary, item.status, item.risk || ""].join("\u0001");
+    return Util.hash(core);
+  }
+  // 验证审计链：从最旧到最新逐条核对 prevHash 与 hash；返回 {ok, checked, brokenAt}
+  function verifyAuditChain(state) {
+    var list = (state.audit || []).slice().reverse(); // 存储是倒序，验证按正序
+    var prev = "", checked = 0;
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      // 旧数据（如种子初始化记录）没有 hash，视为链边界，跳过校验但重置链头
+      if (!e.hash) { prev = ""; continue; }
+      if (e.prevHash !== prev || e.hash !== auditHash(e)) {
+        return { ok: false, checked: checked, brokenAt: e.id || null };
+      }
+      prev = e.hash;
+      checked += 1;
+    }
+    return { ok: true, checked: checked, brokenAt: null };
   }
   function actorOf(user, actorId) {
     return { actorId: actorId || (user && user.id) || "system", actorName: (user && user.name) || "系统" };
@@ -584,9 +612,21 @@
     return { ok: true, value: stripTrailing(pri.sanitized).slice(0, 40) };
   }
 
-  function pushRevision(memory, now) {
+  /* 双时间线（借鉴 Graphiti）：validFrom = 事实在现实中成立的起点，
+   * recordedAt = 系统得知该说法的时刻。被新说法取代时闭合 validTo。 */
+  function pushRevision(memory, now, opts) {
+    opts = opts || {};
     memory.revisions = memory.revisions || [];
-    memory.revisions.push({ at: now, version: memory.version || 1, content: memory.content, value: memory.value == null ? null : memory.value });
+    // 被替换的旧说法：从它的 validFrom 起有效，到 now 失效（闭合双时间线）
+    memory.revisions.push({
+      at: now,
+      version: memory.version || 1,
+      content: memory.content,
+      value: memory.value == null ? null : memory.value,
+      validFrom: memory.validFrom || memory.createdAt || now,
+      recordedAt: memory.recordedAt || memory.createdAt || now,
+      validTo: now
+    });
     if (memory.revisions.length > 10) memory.revisions = memory.revisions.slice(-10);
   }
   function makeMemory(state, cand, opts) {
@@ -616,6 +656,8 @@
       updatedAt: now,
       lastAccessedAt: now,
       accessCount: 0,
+      validFrom: cand.validFrom || now, // 事实在现实中成立的起点
+      recordedAt: now,                  // 系统得知的时刻
       source: {
         kind: opts.sourceKind || path,
         label: opts.sourceLabel || sourceLabelFor(path),
@@ -659,9 +701,27 @@
       same.reinforceCount = (same.reinforceCount || 0) + 1;
       same.lastAccessedAt = now;
       if (cand.importance > same.importance) same.importance = cand.importance;
+      // 生命周期：反复出现的说法达到阈值时自动升权并刷新时效，避免“重复=无收益”
+      var promoted = null;
+      if (same.reinforceCount >= 3 && !same.pinned && same.importance < 5) {
+        same.importance = clampImportance(same.importance + 1);
+        same.promotedAt = now;
+        promoted = "重要性升到 " + same.importance;
+      }
+      if (same.ttlDays != null && same.expiresAt) {
+        same.expiresAt = now + same.ttlDays * DAY; // 被再次提及则续期
+        promoted = (promoted ? promoted + "、" : "") + "时效续期";
+      }
+      if (promoted) {
+        logAudit(state, {
+          at: now, action: "reinforce", path: path, scope: "personal", ownerId: ownerId, audience: ownerId,
+          memoryId: same.id, title: "记忆加固", summary: "「" + same.title + "」第 " + same.reinforceCount + " 次被提及，自动" + promoted,
+          status: "ok", risk: null
+        }, act);
+      }
       return {
         action: "reinforce", memory: same,
-        op: { kind: "reinforce", path: path, text: "早已记住", detail: "「" + same.title + "」无需重复写入，已加固", title: same.title, content: same.content, memoryId: same.id }
+        op: { kind: "reinforce", path: path, text: "早已记住", detail: "「" + same.title + "」无需重复写入，已加固" + (promoted ? "（" + promoted + "）" : ""), title: same.title, content: same.content, memoryId: same.id }
       };
     }
 
@@ -669,7 +729,10 @@
     if (isExclusiveSlot(cand.slot) && sameSlot.length) {
       var old = sameSlot[0];
       var before = old.content;
-      pushRevision(old, now);
+      // 旧说法在现实中从此刻起不再成立；新说法的 validFrom 默认为系统得知时刻
+      pushRevision(old, now, { validFrom: old.validFrom || old.createdAt || now });
+      old.validFrom = cand.validFrom || now;
+      old.recordedAt = now;
       old.content = Util.normalizeContent(cand.content);
       old.value = cand.value == null ? old.value : cand.value;
       old.type = cand.type || old.type;
@@ -1848,14 +1911,17 @@
   }
   function computeRelevance(memory, query, hints, generic) {
     if (generic) return 1;
-    var rel = 0;
-    if (hints.length) {
-      hints.forEach(function (h) { if (slotMatchesHintPrefix(memory.slot, h)) rel = Math.max(rel, 0.95); });
-    }
     var qt = Util.tokenize(query);
     var mt = Util.tokenize((memory.content || "") + " " + (memory.title || "") + " " + (memory.tags || []).join(" "));
     var lex = Util.overlapScore(qt, mt);
-    rel = Math.max(rel, Math.min(0.9, lex * 1.25));
+    var rel = Math.min(0.9, lex * 1.25);
+    // slot hint 改为“保底”而非“天花板”：命中槽位的记忆至少拿到较高相关性，
+    // 但词法相似度更高者仍可超出，避免同槽多条记忆都被顶到 0.95 后排序退化。
+    if (hints.length) {
+      var hintHit = false;
+      hints.forEach(function (h) { if (slotMatchesHintPrefix(memory.slot, h)) hintHit = true; });
+      if (hintHit) rel = Math.max(rel, 0.82);
+    }
     return rel;
   }
   function retrieve(state, userId, query, opts) {
@@ -1969,6 +2035,12 @@
         keep.accessCount = (keep.accessCount || 0) + (other.accessCount || 0);
         keep.reinforceCount = (keep.reinforceCount || 0) + (other.reinforceCount || 0);
         keep.importance = Math.max(keep.importance, other.importance);
+        // 合并时保留最高置信度与全部来源，避免出处不可追溯
+        keep.confidence = Math.max(keep.confidence || 0, other.confidence || 0);
+        if (other.source) {
+          keep.sources = (keep.sources || []).concat([other.source]);
+          if (keep.source && (keep.source.trust || 0) < (other.source.trust || 0)) keep.source = other.source;
+        }
         keep.pinned = !!(keep.pinned || other.pinned);
         keep.lastAccessedAt = Math.max(keep.lastAccessedAt || 0, other.lastAccessedAt || 0);
         keep.updatedAt = Math.max(keep.updatedAt || 0, other.updatedAt || 0);
@@ -2003,7 +2075,14 @@
       list.slice(1).forEach(function (loser) {
         if (!normalizedSame(keep.content, loser.content)) {
           keep.revisions = keep.revisions || [];
-          keep.revisions.push({ at: loser.updatedAt, version: loser.version || 1, content: loser.content, value: loser.value == null ? null : loser.value, note: "冲突消解：旧说法" });
+          keep.revisions.push({
+            at: loser.updatedAt, version: loser.version || 1, content: loser.content,
+            value: loser.value == null ? null : loser.value, note: "冲突消解：旧说法",
+            validFrom: loser.validFrom || loser.createdAt || loser.updatedAt,
+            recordedAt: loser.updatedAt, validTo: now
+          });
+          // 按时间排序后再截取，避免 slice(-10) 截掉最新说法
+          keep.revisions.sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
           if (keep.revisions.length > 10) keep.revisions = keep.revisions.slice(-10);
           keep.version = Math.max(keep.version || 1, loser.version || 1);
         }
@@ -2255,7 +2334,7 @@
 
   return {
     // 基础
-    ownerOf: ownerOf, getUser: getUser, getSession: getSession, logAudit: logAudit,
+    ownerOf: ownerOf, getUser: getUser, getSession: getSession, logAudit: logAudit, verifyAuditChain: verifyAuditChain,
     canReadMemory: canReadMemory, canEditMemory: canEditMemory, listAccessible: listAccessible,
     listPendingFor: listPendingFor, getVisibleAudit: getVisibleAudit,
     // 抽取与解析

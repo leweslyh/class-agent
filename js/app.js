@@ -1299,7 +1299,10 @@
       "</section>" +
 
       '<section class="panel audit-panel">' +
-        '<div class="ar-head"><h3>' + icon("archive", 17) + ' 操作记录</h3><span class="ar-note">只显示你有权查看的记录；日志不保存被删除的内容与任何明文隐私</span></div>' +
+        '<div class="ar-head"><h3>' + icon("archive", 17) + ' 操作记录</h3><span class="ar-note">' + (function () {
+          var v = M.verifyAuditChain(App.state);
+          return v.ok ? "日志哈希链完整（" + v.checked + " 条），不保存明文隐私" : "日志哈希链校验异常，请检查数据";
+        })() + '</span></div>' +
         '<div class="chip-tabs">' + auditBtns + "</div>" +
         '<div class="audit-list" id="page-audit-list">' + auditRowsHTML(App.ui.auditFilter, App.ui.auditLimit) + "</div>" +
       "</section>" +
