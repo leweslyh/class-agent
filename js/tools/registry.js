@@ -41,7 +41,16 @@
     }, []);
   }
 
+  // 模型有时把工具名写成无下划线/大小写不同的形式（如 editclassprofile），做别名归一
+  function canonicalName(name) {
+    var key = String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (registry[name]) return name;
+    var hit = Object.keys(registry).find(function (n) { return n.toLowerCase().replace(/[^a-z0-9]/g, "") === key; });
+    return hit || name;
+  }
+
   function execute(name, ctx, args) {
+    name = canonicalName(name);
     var tool = registry[name];
     if (!tool) return { ok: false, error: "工具不存在：" + name };
     // 权限闸门：模型发起的调用也要过本地权限校验
@@ -65,5 +74,5 @@
     });
   }
 
-  return { definitions: definitions, execute: execute, catalog: catalog, names: Object.keys(registry), registry: registry };
+  return { definitions: definitions, execute: execute, canonicalName: canonicalName, catalog: catalog, names: Object.keys(registry), registry: registry };
 });

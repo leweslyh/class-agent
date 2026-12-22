@@ -97,6 +97,38 @@
       .concat([{ role: "user", content: query }]);
   }
 
+  /* 有些模型不返回标准 tool_calls，而是把工具调用写成文本标记（如
+   * <|DSML|> | calls> / <|DSML|> | invoke name="edit_class_profile"> / <|...|> | parameter ...>）。
+   * 这类文本绝不能作为回答展示给用户。这里把它从 content 中剥离，并尽量还原成 toolCalls。 */
+  function cleanToolMarkup(content) {
+    var s = String(content == null ? "" : content);
+    var toolCalls = [];
+    // 标准/类 XML 的 function call 文本： <invoke name="xxx">...<parameter name="k">v</parameter>
+    var invokeRe = /(?:DSML\s*\|?\s*)?invoke\s+name\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)(?=(?:DSML\s*\|?\s*)?(?:invoke|calls)\b|$)/gi;
+    var m;
+    while ((m = invokeRe.exec(s)) !== null) {
+      var name = m[1], args = {}, pm;
+      var paramRe = /parameter\s+name\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)(?=DSML|<\/|parameter\s+name|invoke|calls|$)/gi;
+      while ((pm = paramRe.exec(m[2])) !== null) {
+        args[pm[1]] = pm[2]
+          .replace(/<\|?\s*(?:DSML|[^>]*)?\|?>/gi, "") // 完整标记
+          .replace(/<\/?[^>]*>/g, "")                  // 尖括号标签
+          .replace(/<\|?\s*\|?\s*$/g, "")             // 尾部残留的 <| 片段
+          .trim();
+      }
+      toolCalls.push({ id: "txt_" + Util.uid("tc"), name: name, arguments: args, argumentsRaw: JSON.stringify(args) });
+    }
+    // 去掉所有 DSML / invoke / parameter / calls 标记及其内容，避免把代码样式文字展示给用户。
+    // 这类标记一旦出现，其后的内容基本都是工具调用碎片，直接从首个标记处截断最稳妥。
+    var firstMark = s.search(/DSML|<\|\s*invoke|<\/?\s*parameter|<\/?\s*calls|invoke\s+name\s*=/i);
+    var cleaned = firstMark >= 0 ? s.slice(0, firstMark) : s;
+    cleaned = cleaned
+      .replace(/<\/?[^>]+>/g, "")      // 残留的任何尖括号标签
+      .replace(/^\s*[\|｜\/\\<>\s]*$/gm, "") // 仅剩分隔符的整行
+      .trim();
+    return { content: cleaned, toolCalls: toolCalls };
+  }
+
   function modelUnsupported(msg) {
     return /model\s+(does\s+not\s+exist|not\s+found|not\s+support)|unknown\s+model|模型不存在|supported\s+API\s+model\s+names\s+are/i.test(String(msg || ""));
   }
@@ -115,7 +147,15 @@
           try { parsed = t.args ? JSON.parse(t.args) : {}; } catch (e) { parsed = {}; }
           return { id: t.id, name: t.name, arguments: parsed, argumentsRaw: t.args || "{}" };
         });
-        resolve({ ok: true, content: content.trim(), toolCalls: calls, finishReason: finishReason });
+        var sanitized = cleanToolMarkup(content);
+        // 文本形式工具调用尚未被 onDelta 上屏（我们在解析时才拿到完整块）：
+        // 若正文被判定为工具标记，则只保留还原出的 calls，不把标记文字当作回答。
+        resolve({
+          ok: true,
+          content: calls.length ? content.trim() : sanitized.content,
+          toolCalls: calls.length ? calls : sanitized.toolCalls,
+          finishReason: finishReason
+        });
       }
       function pump() {
         reader.read().then(function (r) {
@@ -132,7 +172,12 @@
               var j = JSON.parse(data);
               var ch = j && j.choices && j.choices[0];
               var delta = (ch && ch.delta) || {};
-              if (delta.content) { content += delta.content; if (onDelta) onDelta(delta.content); }
+              if (delta.content) {
+                content += delta.content;
+                // 流式时也拦截工具标记文本，避免代码样式文字闪现到气泡
+                var looksMarkup = /DSML|<\|\s*invoke|<\/?\s*parameter|<\/?\s*calls|invoke\s+name\s*=/i.test(delta.content);
+                if (onDelta && !looksMarkup) onDelta(delta.content);
+              }
               if (delta.tool_calls) {
                 delta.tool_calls.forEach(function (tc) {
                   var idx = tc && tc.index != null ? tc.index : 0;
@@ -221,10 +266,11 @@
             try { parsed = fn.arguments ? JSON.parse(fn.arguments) : {}; } catch (e) { parsed = {}; }
             return { id: tc.id || "", name: fn.name || "", arguments: parsed, argumentsRaw: fn.arguments || "{}" };
           }) : [];
+          var sanitized = cleanToolMarkup(content);
           return {
             ok: true,
-            content: String(content || "").trim(),
-            toolCalls: toolCalls,
+            content: toolCalls.length ? String(content || "").trim() : sanitized.content,
+            toolCalls: toolCalls.length ? toolCalls : sanitized.toolCalls,
             finishReason: (j && j.choices && j.choices[0] && j.choices[0].finish_reason) || null,
             model: model
           };

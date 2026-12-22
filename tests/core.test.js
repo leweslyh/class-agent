@@ -1777,3 +1777,49 @@ test("函数定义中包含 list_memories 且说明区分全量与检索", async
   const search = defs.find(f => f.name === "search_memory");
   assert.match(search.description, /不是完整清单/);
 });
+
+// ============================================================
+// 25. 回归：输入即时上屏 + 工具标记文本不泄漏
+// ============================================================
+test("LLM 文本形式工具调用（DSML）被剥离，不泄漏为回答文本", async () => {
+  const markup = '<|DSML|> | calls>\n<|DSML|> | invoke name="editclassprofile">\n<|DSML|> | parameter name="instruction" string="true">语文课代表改为: 陈熠桐<|DSML|> | parameter>\n</| DSML| | invoke>\n</| DSML| | calls>';
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    json: async () => ({ choices: [{ message: { content: markup }, finish_reason: "stop" }] })
+  });
+  const res = await LLM.chat({ apiKey: "sk-test-key-1234567890", messages: [{ role: "user", content: "改一下" }] });
+  global.fetch = originalFetch;
+  assert.equal(res.content, "", "代码样式标记不应作为回答");
+  assert.ok(res.toolCalls.length >= 1, "应还原出工具调用");
+  assert.equal(res.toolCalls[0].name, "editclassprofile");
+  assert.equal(res.toolCalls[0].arguments.instruction, "语文课代表改为: 陈熠桐");
+});
+
+test("registry 工具名别名归一：editclassprofile → edit_class_profile", () => {
+  assert.equal(ToolsReg.canonicalName("editclassprofile"), "edit_class_profile");
+  assert.equal(ToolsReg.canonicalName("listmemories"), "list_memories");
+  assert.equal(ToolsReg.canonicalName("lookup_person"), "lookup_person");
+  const s = fresh();
+  const r = ToolsReg.execute("editclassprofile", { state: s, userId: "u_jihousheng", now: NOW, isHead: false }, { instruction: "把班长改成李明" });
+  assert.equal(r.tool, "edit_class_profile", "应按归一后的名字执行");
+  assert.equal(r.ok, false, "学生无权限改档案");
+});
+
+test("用户消息在发送瞬间由界面插入，agent 复用而不重复添加", async () => {
+  const s = fresh();
+  const uid = "u_jihousheng";
+  const sess = Memory.getSession(s, uid);
+  const userMsgId = "instant_msg_1";
+  sess.messages.push({ id: userMsgId, role: "user", content: "原始输入", at: NOW, userId: uid, meta: { images: [] } });
+  const before = sess.messages.length;
+  let called = 0;
+  const mock = { apiKey: "sk-test-key-1234567890", chat: async () => { called++; return { ok: true, content: "回答", toolCalls: [] }; } };
+  const r = await Agent.handleMessage({ state: s, userId: uid, rawText: "原始输入", now: NOW, llm: mock, userMsgId });
+  const after = sess.messages.filter(m => m.role === "user").length;
+  assert.equal(sess.messages.length, before + 1, "只应新增一条助手消息，用户消息不重复");
+  assert.equal(after, 1, "用户消息应只有一条");
+  const um = sess.messages.find(m => m.id === userMsgId);
+  assert.ok(um && um.meta.blocked === false, "应补充闸门 meta");
+  assert.equal(r.mode, "llm");
+});

@@ -1706,6 +1706,15 @@
     // 捕获发送时的用户与会话引用：异步返回后不再重新读取 currentUserId，避免切换用户后串户
     var senderId = App.state.currentUserId;
     var targetSession = curSession();
+    // 立即插入用户消息并渲染：输入文字应当在发送瞬间上屏，而不是等模型回答返回。
+    // agent 侧通过 opts.userMsgId 复用这条消息（只补充 meta），不会重复添加。
+    var userMsgId = U.uid("msg");
+    targetSession.messages.push({
+      id: userMsgId, role: "user", content: raw, at: nowMs(), userId: senderId,
+      meta: { privacy: [], redacted: false, unsafe: false, explicit: false, consolidated: false, changedMemoryIds: [], images: images }
+    });
+    App.ui.scrollChat = true;
+    render();
     var llmOpt = App.apiKey ? { apiKey: App.apiKey, model: App.state.settings.model || "deepseek-flash", fallbackModels: App.state.settings.fallbackModels || [], url: App.state.settings.apiUrl } : null;
     // 流式占位：先插入一条空的助手消息，收到增量时只更新它的气泡，不整页重绘
     var streamMsg = null;
@@ -1727,15 +1736,13 @@
     } : null;
     var promise;
     try {
-      promise = AG.handleMessage({ state: App.state, userId: App.state.currentUserId, rawText: raw, llm: llmOpt, onChunk: onChunk, streamMsgId: streamMsg ? streamMsg.id : null });
+      promise = AG.handleMessage({ state: App.state, userId: senderId, rawText: raw, llm: llmOpt, onChunk: onChunk, userMsgId: userMsgId, streamMsgId: streamMsg ? streamMsg.id : null });
     } catch (e) {
       App.ui.chatSending = false;
       toast("处理消息时出错：" + (e && e.message ? e.message : e), "danger", 5000);
       render();
       return;
     }
-    App.ui.scrollChat = true;
-    render();
     var res = null;
     try { res = await promise; } catch (e) { res = { error: e && e.message ? e.message : String(e) }; }
     App.ui.chatSending = false;

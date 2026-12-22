@@ -109,22 +109,29 @@
     }
     var safeText = privacy.sanitized;
 
-    var userMsg = {
-      id: Util.uid("msg"), role: "user", content: safeText, at: now, userId: userId,
-      meta: {
-        privacy: privacy.labels || [], redacted: !!privacy.hasSensitive,
-        unsafe: security.decision === "block",
-        blocked: security.decision !== "allow", securityDecision: security.decision,
-        explicit: false, consolidated: false, changedMemoryIds: []
-      }
+    var userMeta = {
+      privacy: privacy.labels || [], redacted: !!privacy.hasSensitive,
+      unsafe: security.decision === "block",
+      blocked: security.decision !== "allow", securityDecision: security.decision,
+      explicit: false, consolidated: false, changedMemoryIds: []
     };
-    // 若界面已插入流式占位消息，用户消息必须排在它之前，保持对话顺序正确
-    if (opts.streamMsgId) {
-      var si = session.messages.findIndex(function (m) { return m.id === opts.streamMsgId; });
-      if (si >= 0) session.messages.splice(si, 0, userMsg);
-      else session.messages.push(userMsg);
+    // 界面在发送瞬间已插入用户消息（opts.userMsgId）：复用它并补充闸门 meta，
+    // 保证输入文字立即上屏；不再重复 push。保留历史图片等界面已挂的 meta。
+    var userMsg = opts.userMsgId ? session.messages.find(function (m) { return m.id === opts.userMsgId; }) : null;
+    if (userMsg) {
+      userMsg.content = safeText;
+      userMsg.at = now;
+      userMsg.meta = Object.assign({}, userMsg.meta || {}, userMeta);
     } else {
-      session.messages.push(userMsg);
+      userMsg = { id: Util.uid("msg"), role: "user", content: safeText, at: now, userId: userId, meta: userMeta };
+      // 若界面已插入流式占位消息，用户消息必须排在它之前，保持对话顺序正确
+      if (opts.streamMsgId) {
+        var si = session.messages.findIndex(function (m) { return m.id === opts.streamMsgId; });
+        if (si >= 0) session.messages.splice(si, 0, userMsg);
+        else session.messages.push(userMsg);
+      } else {
+        session.messages.push(userMsg);
+      }
     }
 
     // 3) 安全直接拦截：不调用模型、不写入任何记忆
