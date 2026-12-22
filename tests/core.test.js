@@ -1425,3 +1425,49 @@ test("双时间戳：修订记录有 validFrom/recordedAt，旧说法闭合 vali
   assert.ok(rev.validTo, "旧说法被取代时应闭合 validTo");
   assert.ok(r.memory.validFrom && r.memory.recordedAt, "当前记忆应有双时间戳");
 });
+
+// ============================================================
+// 18. 在线模式：所有提问先经大模型，不走正则直接检索
+// ============================================================
+test("在线模式：所有提问都先经过大模型处理判定（含名字/课表/值日/写入+提问）", async () => {
+  const questions = ["刘程玥是谁", "今天下午有什么课", "明天谁值日", "你好", "我是班长，今天有什么课？", "下周四我要参加比赛，那天有什么课？"];
+  for (const q of questions) {
+    const s = fresh();
+    let called = 0;
+    const mock = { apiKey: "sk-test-key-1234567890", chat: async () => { called += 1; return { ok: true, content: "模型回答" }; } };
+    const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: q, now: NOW, llm: mock });
+    assert.equal(called, 1, q + " 必须先调用大模型");
+    assert.equal(r.mode, "llm");
+  }
+});
+
+test("在线模式：纯写入指令仍本地确定性回执，不交给模型", async () => {
+  for (const q of ["记住：我喜欢蓝色", "下周四我要参加机器人比赛"]) {
+    const s = fresh();
+    let called = 0;
+    const mock = { apiKey: "sk-test-key-1234567890", chat: async () => { called += 1; return { ok: true, content: "模型回答" }; } };
+    await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: q, now: NOW, llm: mock });
+    assert.equal(called, 0, q + " 是写入指令，不应调用模型");
+  }
+});
+
+test("在线模式：名字提问注入被问实体而非整份名单，模型能答姓名/学号", async () => {
+  const s = fresh();
+  let captured = null;
+  const mock = { apiKey: "sk-test-key-1234567890", chat: async (p) => { captured = p; return { ok: true, content: "刘程玥是30号同学。" }; } };
+  const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "刘程玥是谁", now: NOW, llm: mock });
+  const sys = captured.messages[0].content;
+  assert.ok(sys.includes("<<ENTITY_BEGIN>>"));
+  assert.ok(sys.includes("刘程玥") && sys.includes("学号：30"));
+  assert.equal(sys.includes("【学生名单】"), false, "不能把整份名单外发");
+  assert.equal(r.mode, "llm");
+});
+
+test("在线模式：模型失败时降级为本地应答（正则仅作兜底，不是首选）", async () => {
+  const s = fresh();
+  const mock = { apiKey: "sk-test-key-1234567890", chat: async () => ({ ok: false, error: "请求超时" }) };
+  const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: "今天下午有什么课？", now: NOW, llm: mock });
+  assert.equal(r.mode, "offline");
+  assert.equal(r.llmError, "请求超时");
+  assert.ok(r.reply.length > 0, "降级后仍要有答案");
+});

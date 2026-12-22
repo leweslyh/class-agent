@@ -217,8 +217,14 @@
         return m.scope === "class" || (m.slot && m.slot.indexOf("event:") === 0);
       });
 
-      var shouldCallLLM = !!(opts.llm && opts.llm.apiKey) && !hadBlockingOp && hasSafeClause &&
-        !(security.decision === "confirm" && autoResult.blocked);
+      // 在线模式：所有“提问”一律先经过大模型处理与判定，不走 responder 的正则直接检索。
+      // 记忆写入（显式指令 / 自动抽取）仍是本地确定性回执，不交给模型决定；
+      // 但当一条消息既是写入又含提问时，本地回执照给，回答仍由模型组织。
+      var isQuestion = Responder.isQuestion(safeText);
+      var hasLLM = !!(opts.llm && opts.llm.apiKey);
+      var confirmBlocked = security.decision === "confirm" && autoResult.blocked;
+      var shouldCallLLM = hasLLM && !confirmBlocked &&
+        (isQuestion || (hasSafeClause && !hadBlockingOp));
       var offlineReply = function () {
         return Responder.compose({
           text: safeText, state: state, userId: userId, now: now,
@@ -242,6 +248,12 @@
             reply = res.content;
             mode = "llm";
             intent = "llm_answer";
+            // 本轮若有本地记忆写入，附上确定性回执（模型只负责组织回答，不声称写入）
+            if (hadBlockingOp) {
+              var receipt = ops.filter(function (o) { return ["add", "update", "delete", "reinforce", "pending"].indexOf(o.kind) >= 0; })
+                .map(function (o) { return o.text || o.kind; });
+              if (receipt.length) reply += "\n\n（已由本地记忆引擎处理：" + receipt.join("、") + "）";
+            }
             if (privacy.hasSensitive && !/隐藏|隐私/.test(reply)) reply += "\n（提醒：消息里的" + privacy.summary + "已隐藏处理，不会保存，也不会发给在线模型。）";
           } else {
             var off = offlineReply();
