@@ -33,9 +33,27 @@
   // 只有班主任可用的工具
   var HEAD_ONLY = { edit_class_profile: true };
 
-  function definitions() {
+  /* strict 模式：DeepSeek beta 端点要求每个 function 带 strict:true，
+   * 且 parameters 必须声明 additionalProperties:false。让模型严格按 JSON Schema 输出，
+   * 从源头减少 DSML 标记文本泄漏。默认不启用，保持向后兼容。 */
+  function makeStrict(schema) {
+    var p = JSON.parse(JSON.stringify(schema.parameters || { type: "object", properties: {} }));
+    p.additionalProperties = false;
+    return {
+      type: "function",
+      function: {
+        name: schema.name,
+        description: schema.description,
+        strict: true,
+        parameters: p
+      }
+    };
+  }
+  function definitions(opts) {
+    var strict = !!(opts && opts.strict);
     return groups.reduce(function (arr, g) {
       return arr.concat(g.tools.schemas.map(function (s) {
+        if (strict) return makeStrict(s);
         return { type: "function", function: { name: s.name, description: s.description, parameters: s.parameters } };
       }));
     }, []);

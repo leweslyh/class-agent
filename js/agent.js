@@ -238,7 +238,8 @@
     if (useLLM) {
       var chatFn = opts.llm.chat || LLM.chat;
       var chatMessages = LLM.buildMessages(state, userId, now, safeText, session.messages.slice(0, -1), retrieved);
-      var toolDefs = Tools ? Tools.definitions() : [];
+      var useStrict = !!(state.settings && state.settings.strictTools !== false) && !!(opts.llm && opts.llm.strictTools);
+      var toolDefs = Tools ? Tools.definitions({ strict: useStrict }) : [];
       var toolCtx = {
         state: state, userId: userId, now: now, user: user,
         isHead: Config.isHeadTeacher(user), privacy: privacy, security: security

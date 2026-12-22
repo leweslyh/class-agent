@@ -1715,7 +1715,15 @@
     });
     App.ui.scrollChat = true;
     render();
-    var llmOpt = App.apiKey ? { apiKey: App.apiKey, model: App.state.settings.model || "deepseek-flash", fallbackModels: App.state.settings.fallbackModels || [], url: App.state.settings.apiUrl } : null;
+    var llmOpt = App.apiKey ? {
+      apiKey: App.apiKey, model: App.state.settings.model || "deepseek-flash",
+      fallbackModels: App.state.settings.fallbackModels || [],
+      // 严格 JSON Schema 工具调用走 beta 端点；未开启时用标准端点
+      url: App.state.settings.strictTools !== false
+        ? String(App.state.settings.apiUrl || "").replace("api.deepseek.com/chat", "api.deepseek.com/beta/chat")
+        : App.state.settings.apiUrl,
+      strictTools: App.state.settings.strictTools !== false
+    } : null;
     // 流式占位：先插入一条空的助手消息，收到增量时只更新它的气泡，不整页重绘
     var streamMsg = null;
     if (llmOpt) {

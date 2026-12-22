@@ -1823,3 +1823,28 @@ test("用户消息在发送瞬间由界面插入，agent 复用而不重复添�
   assert.ok(um && um.meta.blocked === false, "应补充闸门 meta");
   assert.equal(r.mode, "llm");
 });
+
+// ============================================================
+// 26. strict JSON Schema 工具调用（从源头减少 DSML 文本）
+// ============================================================
+test("strict 模式：每个工具带 strict:true 与 additionalProperties:false", () => {
+  const defs = ToolsReg.definitions({ strict: true });
+  assert.equal(defs.length, 13);
+  defs.forEach(d => {
+    assert.equal(d.function.strict, true);
+    assert.equal(d.function.parameters.additionalProperties, false);
+    assert.ok(d.function.parameters.type === "object");
+  });
+  // 默认模式不带 strict 字段，保持向后兼容
+  const plain = ToolsReg.definitions();
+  assert.equal(plain[0].function.strict, undefined);
+});
+
+test("strict 模式工具定义仍是合法 JSON（可序列化给 API）", () => {
+  const defs = ToolsReg.definitions({ strict: true });
+  const json = JSON.stringify(defs);
+  assert.ok(json.length > 0);
+  const back = JSON.parse(json);
+  assert.equal(back.length, 13);
+  assert.equal(back.find(d => d.function.name === "edit_class_profile").function.strict, true);
+});

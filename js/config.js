@@ -177,7 +177,8 @@
     capacityPerUser: 40,
     model: "deepseek-flash",
     fallbackModels: ["deepseek-v4-flash", "deepseek-chat"],
-    apiUrl: "https://api.deepseek.com/chat/completions"
+    apiUrl: "https://api.deepseek.com/chat/completions",
+    strictTools: true // 严格 JSON Schema 工具调用（DeepSeek beta 端点），减少 DSML 文本泄漏
   };
 
   // 语音识别（ASR）：本地浏览器识别 + 硅基流动 SenseVoice 双通道竞速，谁先出结果谁上屏
