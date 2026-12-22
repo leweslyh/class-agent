@@ -146,176 +146,150 @@
     }
 
     var ops = [];
-    var trace = [];
+    var trace = mergeTrace(privacy, security, []);
     var explicitResult = null;
-    var autoResult = null;
     var retrieved = [];
     var intent = "";
     var mode = "offline";
     var reply = "";
-    var recallTouched = false;
     var changedIds = [];
     var llmError = null;
     var toolCallsLog = []; // Function Calling 调用记录，供界面透明展示
+    var finalPath = "auto";
 
-    // 4) 显式指令路径：同步变更。传 safeText（已脱敏）并注入已算好的闸门结果，
-    //    避免未脱敏原文通过更正目标等字段落盘。原文只在上文短暂存在。
-    explicitResult = Memory.handleExplicit(state, safeText, {
-      now: now, userId: userId, sessionId: sessionId,
-      safeText: safeText, privacy: privacy, security: security
-    });
-    if (explicitResult && explicitResult.handled) {
-      userMsg.meta.explicit = true;
-      userMsg.meta.consolidated = true;
-      ops = explicitResult.ops || [];
-      trace = mergeTrace(privacy, security, explicitResult.events || []);
-      reply = explicitResult.reply;
-      mode = explicitResult.blocked ? "blocked" : "explicit";
-      intent = "explicit_" + explicitResult.command;
-      if (!explicitResult.blocked) {
-        ops.forEach(function (op) {
-          if (op.memoryId && ["add", "update", "delete", "reinforce"].indexOf(op.kind) >= 0) changedIds.push(op.memoryId);
-        });
-        // 把刚写入/更新的记忆作为“参与本轮”的记忆展示
-        retrieved = ops.map(function (op) {
-          var mem = (state.memories || []).find(function (m) { return m.id === op.memoryId; });
-          return mem ? { memory: mem, score: 1, relevance: 1, breakdown: { relevance: 1, decay: 1, importance: mem.importance, factor: 1, ageDays: 0 }, fromOp: true } : null;
-        }).filter(Boolean);
+    // 关键架构：在线模式下，本地正则（handleExplicit / autoOrganize）绝不先于大模型执行。
+    // 任何写操作（改档案/写记忆/删记忆）都必须由大模型经 Function Calling 发起，
+    // 本地只负责执行工具并做权限/安全闸门。正则路径只作为离线或在线失败时的降级。
+    var hasLLM = !!(opts.llm && opts.llm.apiKey);
+    var useLLM = hasLLM && security.decision !== "block";
+
+    // 隐私脱敏审计（与写入决策无关，始终记录）
+    if (privacy.hasSensitive) {
+      var lastAudit = state.audit && state.audit[0];
+      var alreadyLogged = lastAudit && lastAudit.action === "redact" && lastAudit.at === now && lastAudit.ownerId === owner;
+      if (!alreadyLogged) {
+        Memory.logAudit(state, {
+          at: now, action: "redact", path: "system", scope: "personal", ownerId: owner, audience: owner,
+          title: "已脱敏", summary: "消息含" + privacy.summary + "，已隐藏；敏感部分不写入记忆、不发给在线模型",
+          status: "ok", risk: "pii"
+        }, { actorId: userId, actorName: user.name });
       }
-    } else {
-      // 5) 自动整理路径：后台抽取候选 → 闸门 → 新增/更新/待确认
-      autoResult = Memory.autoOrganize(state, safeText, { now: now, userId: userId, sessionId: sessionId, privacy: privacy, security: security });
-      ops = autoResult.ops || [];
-      trace = mergeTrace(privacy, security, autoResult.events || []);
-      var autoProcessed = !autoResult.blocked && !(state.settings && state.settings.autoExtract === false);
-      userMsg.meta.consolidated = autoProcessed;
-      ops.forEach(function (op) {
+    }
+
+    // 检索只读上下文（供系统提示词使用；不产生任何写入）
+    retrieved = Memory.retrieve(state, userId, safeText, { now: now, limit: 5, touch: true });
+
+    function collectChanged(opList) {
+      (opList || []).forEach(function (op) {
         if (op.memoryId && ["add", "update", "delete", "reinforce"].indexOf(op.kind) >= 0) changedIds.push(op.memoryId);
       });
+    }
 
-      if (privacy.hasSensitive) {
-        var lastAudit = state.audit && state.audit[0];
-        var alreadyLogged = lastAudit && lastAudit.action === "redact" && lastAudit.at === now && lastAudit.ownerId === owner;
-        if (!alreadyLogged) {
-          Memory.logAudit(state, {
-            at: now, action: "redact", path: "auto", scope: "personal", ownerId: owner, audience: owner,
-            title: "已脱敏", summary: "消息含" + privacy.summary + "，已隐藏；敏感部分不写入记忆、不发给在线模型",
-            status: "ok", risk: "pii"
-          }, { actorId: userId, actorName: user.name });
-        }
-      }
-
-      // 6) 检索相关长期记忆（按用户隔离后的候选，再算相关性 × 时间衰减 × 重要性）
-      var hadBlockingOp = ops.some(function (op) { return ["add", "update", "delete", "reinforce", "pending", "reject"].indexOf(op.kind) >= 0; });
-      var hasSafeClause = Privacy.splitClauses(safeText).some(function (c) {
-        return !Privacy.hasHiddenToken(c) && Privacy.stripClausePunct(c).length >= 2;
+    // 本地正则路径：仅离线 / 在线失败降级时调用。在线正常路径绝不进入。
+    function runLocalFallback() {
+      var localOps = [], localTrace = mergeTrace(privacy, security, []), localMode = "offline", localIntent = "";
+      var ex = Memory.handleExplicit(state, safeText, {
+        now: now, userId: userId, sessionId: sessionId, safeText: safeText, privacy: privacy, security: security
       });
-      if (!autoResult.blocked) {
-        retrieved = Memory.retrieve(state, userId, safeText, { now: now, limit: 5, touch: true });
-        if (retrieved.length) recallTouched = true;
+      if (ex && ex.handled) {
+        explicitResult = ex;
+        userMsg.meta.explicit = true;
+        userMsg.meta.consolidated = true;
+        localOps = ex.ops || [];
+        localTrace = mergeTrace(privacy, security, ex.events || []);
+        collectChanged(localOps);
+        return { ops: localOps, trace: localTrace, reply: ex.reply, mode: ex.blocked ? "blocked" : "explicit", intent: "explicit_" + ex.command, path: "explicit" };
       }
+      var auto = Memory.autoOrganize(state, safeText, { now: now, userId: userId, sessionId: sessionId, privacy: privacy, security: security });
+      localOps = auto.ops || [];
+      localTrace = mergeTrace(privacy, security, auto.events || []);
+      userMsg.meta.consolidated = !auto.blocked && !(state.settings && state.settings.autoExtract === false);
+      collectChanged(localOps);
       var extraMemories = retrieved.map(function (r) { return r.memory; }).filter(function (m) {
         return m.scope === "class" || (m.slot && m.slot.indexOf("event:") === 0);
       });
+      var composed = Responder.compose({
+        text: safeText, state: state, userId: userId, now: now,
+        explicitResult: null, autoResult: auto, privacy: privacy, security: security,
+        retrieved: retrieved, extraMemories: extraMemories
+      });
+      localMode = (auto.blocked && security.decision === "confirm") ? "blocked" : "offline";
+      return { ops: localOps, trace: localTrace, reply: composed.reply, mode: localMode, intent: composed.intent, path: "auto" };
+    }
 
-      // 在线模式：所有“提问”一律先经过大模型处理与判定，不走 responder 的正则直接检索。
-      // 记忆写入（显式指令 / 自动抽取）仍是本地确定性回执，不交给模型决定；
-      // 但当一条消息既是写入又含提问时，本地回执照给，回答仍由模型组织。
-      var isQuestion = Responder.isQuestion(safeText);
-      var hasLLM = !!(opts.llm && opts.llm.apiKey);
-      var confirmBlocked = security.decision === "confirm" && autoResult.blocked;
-      var shouldCallLLM = hasLLM && !confirmBlocked &&
-        (isQuestion || (hasSafeClause && !hadBlockingOp));
-      var offlineReply = function () {
-        return Responder.compose({
-          text: safeText, state: state, userId: userId, now: now,
-          explicitResult: null, autoResult: autoResult, privacy: privacy, security: security,
-          retrieved: retrieved, extraMemories: extraMemories
-        });
+    function applyLocalResult(r) {
+      ops = r.ops; trace = r.trace; reply = r.reply; mode = r.mode; intent = r.intent; finalPath = r.path;
+    }
+
+    if (useLLM) {
+      var chatFn = opts.llm.chat || LLM.chat;
+      var chatMessages = LLM.buildMessages(state, userId, now, safeText, session.messages.slice(0, -1), retrieved);
+      var toolDefs = Tools ? Tools.definitions() : [];
+      var toolCtx = {
+        state: state, userId: userId, now: now, user: user,
+        isHead: Config.isHeadTeacher(user), privacy: privacy, security: security
       };
+      // 写操作工具：来源未核实（confirm）时一律禁止，防止不可信内容经工具落盘
+      var WRITE_TOOLS = { add_memory: 1, update_memory: 1, delete_memory: 1, edit_class_profile: 1, approve_pending: 1, wipe_my_data: 1, consolidate_session: 1, run_maintenance: 1 };
 
-      if (shouldCallLLM) {
-        var chatFn = opts.llm.chat || LLM.chat;
-        var chatMessages = LLM.buildMessages(state, userId, now, safeText, session.messages.slice(0, -1), retrieved);
-        var toolDefs = Tools ? Tools.definitions() : [];
-        var toolCtx = {
-          state: state, userId: userId, now: now, user: user,
-          isHead: Config.isHeadTeacher(user), privacy: privacy, security: security
-        };
-
-        // Function Calling 循环：模型发起工具调用 → 本地执行（权限/安全闸门）→ 结果回灌 → 模型组织回答
-        function callLLM(messages, tools) {
-          return Promise.resolve().then(function () {
-            return chatFn({
-              apiKey: opts.llm.apiKey, model: opts.llm.model || "deepseek-flash",
-              fallbackModels: opts.llm.fallbackModels || [], url: opts.llm.url,
-              timeoutMs: opts.llm.timeoutMs, tools: tools,
-              messages: messages, temperature: 0.4, maxTokens: 700
-            });
-          }).catch(function (e) { return { ok: false, error: e && e.message ? e.message : String(e) }; });
-        }
-        function runRounds(messages, round) {
-          if (round > 3) return callLLM(messages, []); // 超过轮次强制纯回答
-          return callLLM(messages, toolDefs).then(function (res) {
-            if (!res || !res.ok) return res;
-            var calls = res.toolCalls || [];
-            if (!calls.length) return res; // 没有工具调用：最终回答
-            // 追加 assistant 的 tool_calls 消息（OpenAI 格式）
-            messages = messages.concat([{
-              role: "assistant",
-              content: res.content || null,
-              tool_calls: calls.map(function (c) {
-                return { id: c.id, type: "function", function: { name: c.name, arguments: c.argumentsRaw || JSON.stringify(c.arguments) } };
-              })
-            }]);
-            // 逐个执行工具并回灌结果
-            return calls.reduce(function (p, c) {
-              return p.then(function () {
-                var result = Tools.execute(c.name, toolCtx, c.arguments);
-                toolCallsLog.push({ name: c.name, args: c.arguments, ok: result.ok, error: result.error || null, group: result.group });
-                // 收集工具产生的 ops 用于界面展示
-                if (result.op) ops.push(result.op);
-                if (result.data && result.data.reply) trace.push({ stage: "tool", status: result.ok ? "ok" : "blocked", text: c.name, detail: result.data.reply });
-                messages = messages.concat([{
-                  role: "tool", tool_call_id: c.id,
-                  content: JSON.stringify({ ok: result.ok, error: result.error || null, data: result.data || null })
-                }]);
-              });
-            }, Promise.resolve()).then(function () { return runRounds(messages, round + 1); });
+      function callLLM(messages, tools) {
+        return Promise.resolve().then(function () {
+          return chatFn({
+            apiKey: opts.llm.apiKey, model: opts.llm.model || "deepseek-flash",
+            fallbackModels: opts.llm.fallbackModels || [], url: opts.llm.url,
+            timeoutMs: opts.llm.timeoutMs, tools: tools,
+            messages: messages, temperature: 0.4, maxTokens: 700
           });
-        }
-
-        return runRounds(chatMessages, 1).then(function (res) {
-          if (res && res.ok && (res.content || toolCallsLog.length)) {
-            reply = res.content || "（工具已执行，但没有生成文字回答。）";
-            mode = "llm";
-            intent = toolCallsLog.length ? "llm_tool_call" : "llm_answer";
-            if (hadBlockingOp) {
-              var receipt = ops.filter(function (o) { return ["add", "update", "delete", "reinforce", "pending"].indexOf(o.kind) >= 0; })
-                .map(function (o) { return o.text || o.kind; });
-              if (receipt.length) reply += "\n\n（已由本地记忆引擎处理：" + receipt.join("、") + "）";
-            }
-            if (privacy.hasSensitive && !/隐藏|隐私/.test(reply)) reply += "\n（提醒：消息里的" + privacy.summary + "已隐藏处理，不会保存，也不会发给在线模型。）";
-          } else {
-            var off = offlineReply();
-            reply = off.reply;
-            mode = "offline";
-            intent = off.intent;
-            ops = autoResult.ops || [];
-            llmError = (res && res.error) || "在线模型没有返回内容";
-          }
-          return finalize(reply, mode, intent);
+        }).catch(function (e) { return { ok: false, error: e && e.message ? e.message : String(e) }; });
+      }
+      function runRounds(messages, round) {
+        if (round > 4) return callLLM(messages, []); // 防止工具循环：超过轮次强制纯回答
+        return callLLM(messages, toolDefs).then(function (res) {
+          if (!res || !res.ok) return res;
+          var calls = res.toolCalls || [];
+          if (!calls.length) return res;
+          messages = messages.concat([{
+            role: "assistant", content: res.content || null,
+            tool_calls: calls.map(function (c) {
+              return { id: c.id, type: "function", function: { name: c.name, arguments: c.argumentsRaw || JSON.stringify(c.arguments) } };
+            })
+          }]);
+          return calls.reduce(function (p, c) {
+            return p.then(function () {
+              var result;
+              if (WRITE_TOOLS[c.name] && security.decision !== "allow") {
+                result = { ok: false, error: "安全核验未通过（来源待核实），写操作工具被拒绝" };
+              } else {
+                result = Tools.execute(c.name, toolCtx, c.arguments);
+              }
+              toolCallsLog.push({ name: c.name, args: c.arguments, ok: result.ok, error: result.error || null, group: result.group });
+              if (result.op) { ops.push(result.op); collectChanged([result.op]); }
+              if (result.data && result.data.reply) trace.push({ stage: "tool", status: result.ok ? "ok" : "blocked", text: c.name, detail: result.data.reply });
+              messages = messages.concat([{
+                role: "tool", tool_call_id: c.id,
+                content: JSON.stringify({ ok: result.ok, error: result.error || null, data: result.data || null })
+              }]);
+            });
+          }, Promise.resolve()).then(function () { return runRounds(messages, round + 1); });
         });
       }
 
-      var offRes = offlineReply();
-      reply = offRes.reply;
-      mode = "offline";
-      intent = offRes.intent;
-      if (autoResult.blocked && security.decision === "confirm") mode = "blocked";
-      return Promise.resolve(finalize(reply, mode, intent));
+      return runRounds(chatMessages, 1).then(function (res) {
+        if (res && res.ok && (res.content || toolCallsLog.length)) {
+          reply = res.content || "（工具已执行，但没有生成文字回答。）";
+          mode = "llm";
+          intent = toolCallsLog.length ? "llm_tool_call" : "llm_answer";
+          finalPath = "llm";
+          if (privacy.hasSensitive && !/隐藏|隐私/.test(reply)) reply += "\n（提醒：消息里的" + privacy.summary + "已隐藏处理，不会保存，也不会发给在线模型。）";
+        } else {
+          llmError = (res && res.error) || "在线模型没有返回内容";
+          applyLocalResult(runLocalFallback()); // 在线失败才降级到本地正则
+        }
+        return finalize(reply, mode, intent);
+      });
     }
 
+    applyLocalResult(runLocalFallback());
     return Promise.resolve(finalize(reply, mode, intent));
 
     function finalize(finalReply, finalMode, finalIntent) {
@@ -349,7 +323,7 @@
       trimSession(session);
       return {
         reply: finalReply, memOps: ops, events: trace, recalled: recalledCompact, mode: finalMode,
-        privacy: privacy, security: security, intent: finalIntent, path: (explicitResult && explicitResult.handled) ? "explicit" : "auto",
+        privacy: privacy, security: security, intent: finalIntent, path: finalPath,
         llmError: llmError, toolCalls: toolCallsLog.slice()
       };
     }

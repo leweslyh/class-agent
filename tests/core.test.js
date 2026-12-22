@@ -616,14 +616,14 @@ test("在线模型：只收到脱敏后的消息；系统提示含班级档案�
   assert.match(r.reply, /隐藏/);
 });
 
-test("在线模型：自动写入产生记忆变更的轮次由本地给出确定性回执，不调用模型", async () => {
+test("在线模型：写入也先经大模型判定，由 Function Calling 调工具写入", async () => {
   const s = fresh();
   let called = 0;
-  const mock = { apiKey: "sk-test-key-1234567890", chat: async () => { called += 1; return { ok: true, content: "模型回复" }; } };
+  const mock = { apiKey: "sk-test-key-1234567890", chat: async () => { called += 1; return { ok: true, content: "模型回复", toolCalls: [] }; } };
   const r = await say(s, "下周四我要参加机器人比赛", { llm: mock });
-  assert.equal(called, 0);
-  assert.equal(r.mode, "offline");
-  assert.match(r.reply, /自动更新|顺手记下/);
+  assert.equal(called, 1, "在线模式必须先调用模型，不能本地正则抢先写入");
+  assert.equal(r.mode, "llm");
+  assert.equal(r.intent, "llm_answer");
 });
 
 test("在线模型：调用失败时自动降级为本地应答并标注错误，不中断对话", async () => {
@@ -1442,13 +1442,14 @@ test("在线模式：所有提问都先经过大模型处理判定（含名字/�
   }
 });
 
-test("在线模式：纯写入指令仍本地确定性回执，不交给模型", async () => {
+test("在线模式：写入指令也先经模型判定，本地正则不抢先写", async () => {
   for (const q of ["记住：我喜欢蓝色", "下周四我要参加机器人比赛"]) {
     const s = fresh();
     let called = 0;
-    const mock = { apiKey: "sk-test-key-1234567890", chat: async () => { called += 1; return { ok: true, content: "模型回答" }; } };
-    await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: q, now: NOW, llm: mock });
-    assert.equal(called, 0, q + " 是写入指令，不应调用模型");
+    const mock = { apiKey: "sk-test-key-1234567890", chat: async () => { called += 1; return { ok: true, content: "模型回答", toolCalls: [] }; } };
+    const r = await Agent.handleMessage({ state: s, userId: "u_jihousheng", rawText: q, now: NOW, llm: mock });
+    assert.equal(called, 1, q + " 必须先调用模型，由模型决定是否调用工具");
+    assert.equal(r.mode, "llm");
   }
 });
 
@@ -1576,4 +1577,46 @@ test("明确修改指令仍生效：把语文课代表改成李明 / 将周一�
   r = await Agent.handleMessage({ state: s, userId: "u_liuyuanhe", rawText: "将周一第二节课改成语文课", now: NOW });
   assert.equal(r.intent, "explicit_class_edit");
   assert.equal(s.classInfo.timetable.days.find(d => d.day === "周一").subjects[1], "语文");
+});
+
+// ============================================================
+// 21. 回归：在线模式禁止正则抢先写（截图场景）
+// ============================================================
+test("在线模式：改成学号是9的学生 / 改成他 都不被本地正则误改，必须走模型", async () => {
+  for (const q of ["将语文课代表改成学号是9的学生", "对，语文课代表改成他"]) {
+    const s = fresh();
+    let called = 0;
+    // 模型返回纯回答、不调用工具：档案必须保持不变
+    const mock = { apiKey: "sk-test-key-1234567890", chat: async () => { called += 1; return { ok: true, content: "我需要先确认具体是谁。", toolCalls: [] }; } };
+    const r = await Agent.handleMessage({ state: s, userId: "u_liuyuanhe", rawText: q, now: NOW, llm: mock });
+    assert.equal(called, 1, q + " 必须先调用模型");
+    assert.equal(r.mode, "llm");
+    assert.equal(r.intent, "llm_answer", q + " 不能是 explicit 正则写入");
+    assert.equal(r.toolCalls.length, 0, "模型没调用工具就不该有写入");
+    assert.equal(s.classInfo.monitors.find(m => m.role === "语文课代表").name, "陈知恒", "档案不能被正则误改");
+  }
+});
+
+test("在线模式：模型先查学号9再改课代表，正确解析为季侯笙", async () => {
+  const s = fresh();
+  let round = 0;
+  const mock = {
+    apiKey: "sk-test-key-1234567890",
+    chat: async (p) => {
+      round++;
+      if (round === 1) return { ok: true, content: "", toolCalls: [{ id: "c1", name: "lookup_person", arguments: { query: "9号" } }] };
+      if (round === 2) {
+        const toolMsg = p.messages.find(m => m.role === "tool");
+        const name = JSON.parse(toolMsg.content).data.name;
+        return { ok: true, content: "", toolCalls: [{ id: "c2", name: "edit_class_profile", arguments: { instruction: "把语文课代表改成" + name } }] };
+      }
+      return { ok: true, content: "已把语文课代表改为季侯笙。", toolCalls: [] };
+    }
+  };
+  const r = await Agent.handleMessage({ state: s, userId: "u_liuyuanhe", rawText: "将语文课代表改成学号是9的学生", now: NOW, llm: mock });
+  assert.equal(round, 3);
+  assert.equal(s.classInfo.monitors.find(m => m.role === "语文课代表").name, "季侯笙");
+  assert.equal(r.toolCalls.length, 2);
+  assert.equal(r.toolCalls[0].name, "lookup_person");
+  assert.equal(r.toolCalls[1].name, "edit_class_profile");
 });
