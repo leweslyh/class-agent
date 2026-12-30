@@ -1,0 +1,10 @@
+{
+  "name": "class-steward",
+  "version": "1.0.0",
+  "private": true,
+  "description": "纯前端「班级小管家」智能体（五一小学五年级X班），无后端、无构建、localStorage 存储",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "license": "UNLICENSED"
+}
