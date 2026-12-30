@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>班级小管家 · 五一小学五年级X班</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- 登录页：标准登录（用户名 + 密码 + 注册 + 访客访问），不展示预设用户、不预填默认名 -->
+  <div id="login-view" class="login-page">
+    <div class="login-card">
+      <div class="brand-mark">班</div>
+      <h1>班级小管家</h1>
+      <p class="login-sub">五一小学 · 五年级X班 · 纯前端本地智能体</p>
+      <div class="login-tabs">
+        <button type="button" class="ltab active" data-login-tab="login">登录</button>
+        <button type="button" class="ltab" data-login-tab="register">注册</button>
+      </div>
+      <form id="login-form" class="login-form">
+        <label for="login-username">用户名</label>
+        <input id="login-username" type="text" autocomplete="off" placeholder="请输入账号或姓名" required>
+        <label for="login-password">密码</label>
+        <input id="login-password" type="password" autocomplete="new-password" placeholder="请输入密码" required>
+        <p id="login-msg" class="form-msg"></p>
+        <button type="submit" class="btn btn-primary btn-block">登录</button>
+      </form>
+      <form id="register-form" class="login-form hidden">
+        <label for="reg-username">用户名</label>
+        <input id="reg-username" type="text" autocomplete="off" placeholder="2—20 个字符" required>
+        <label for="reg-password">密码</label>
+        <input id="reg-password" type="password" autocomplete="new-password" placeholder="至少 6 位" required>
+        <label for="reg-identity">身份（仅作显示，新注册用户一律学生权限）</label>
+        <select id="reg-identity">
+          <option value="学生">学生</option>
+          <option value="老师">老师</option>
+          <option value="其他">其他</option>
+          <option value="自定义">自定义</option>
+        </select>
+        <input id="reg-identity-custom" type="text" class="hidden" placeholder="请输入自定义身份">
+        <p id="reg-msg" class="form-msg"></p>
+        <button type="submit" class="btn btn-primary btn-block">注册并进入</button>
+      </form>
+      <div class="login-divider"><span>或</span></div>
+      <button type="button" id="btn-guest" class="btn btn-ghost btn-block">访客访问（最小权限 · 不保存敏感信息）</button>
+      <p class="login-foot">所有数据仅保存在本机浏览器 localStorage，无后端、无端口依赖。</p>
+    </div>
+  </div>
+
+  <!-- 主应用 -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-mini">班</div>
+        <div>
+          <div class="app-title">班级小管家 <span class="class-badge">五一小学 · 五X班</span></div>
+          <div class="app-sub" id="manual-line">知道 · 不知道 · 该怎么说话</div>
+        </div>
+      </div>
+      <nav class="main-nav" id="main-nav">
+        <button type="button" class="nav-btn active" data-view="chat">对话</button>
+        <button type="button" class="nav-btn" data-view="memory">记忆中心</button>
+        <button type="button" class="nav-btn" data-view="archive">班级档案</button>
+        <button type="button" class="nav-btn" data-view="security">隐私与安全</button>
+        <button type="button" class="nav-btn" data-view="settings">设置</button>
+      </nav>
+      <div class="topbar-right">
+        <span class="user-chip" id="user-chip"></span>
+        <button type="button" id="btn-switch-user" class="btn btn-sm btn-ghost">切换身份</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- 视图 1：对话 -->
+      <section class="view active" id="view-chat">
+        <div class="chat-layout">
+          <div class="chat-main card">
+            <div class="chat-head">
+              <div>
+                <strong>班级对话</strong>
+                <span class="muted" id="mode-badge">离线模式</span>
+              </div>
+              <div class="chat-head-actions">
+                <button type="button" id="btn-show-manual" class="btn btn-xs btn-ghost">说明书</button>
+                <button type="button" id="btn-clear-chat" class="btn btn-xs btn-ghost">清空本屏</button>
+              </div>
+            </div>
+            <div id="chat-messages" class="chat-messages"></div>
+            <div id="pending-medium" class="medium-bar hidden"></div>
+            <div class="chat-input-area">
+              <div id="pending-images" class="pending-images"></div>
+              <div class="input-row">
+                <button type="button" id="btn-voice" class="icon-btn" title="语音输入">语音</button>
+                <button type="button" id="btn-image" class="icon-btn" title="图片输入（最多4张）">图片</button>
+                <input type="file" id="file-image" accept="image/*" multiple hidden>
+                <textarea id="chat-input" rows="2" placeholder="试试问：今天下午有什么课？今天谁值日？我对什么过敏？或者输入「记住：我喜欢……」"></textarea>
+                <button type="button" id="btn-send" class="btn btn-primary send-btn">发送</button>
+              </div>
+              <div class="input-foot">
+                <span id="voice-status" class="voice-status"></span>
+                <span class="muted">Enter 发送 · Shift+Enter 换行 · 图片仅存当前气泡，不写长期记忆、不发在线模型</span>
+              </div>
+            </div>
+          </div>
+          <aside class="chat-aside card">
+            <h3>本轮记忆动态</h3>
+            <div id="dynamic-panel" class="dynamic-panel"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 视图 2：记忆中心 -->
+      <section class="view" id="view-memory">
+        <div class="view-head">
+          <div><h2>记忆中心</h2><p class="muted">双路径写入 · 整合 · 维护 · 遗忘 · 哈希链审计</p></div>
+          <div class="row-actions">
+            <button type="button" id="btn-add-memory" class="btn btn-primary btn-sm">手动添加</button>
+            <button type="button" id="btn-consolidate" class="btn btn-sm">整合对话</button>
+            <button type="button" id="btn-maintenance" class="btn btn-sm">运行维护与遗忘</button>
+            <button type="button" id="btn-audit-drawer" class="btn btn-sm">操作记录</button>
+          </div>
+        </div>
+        <div id="memory-stats" class="stats-grid"></div>
+        <div class="dual-path">
+          <div class="path-card">
+            <div class="path-tag">路径 A</div>
+            <strong>明确指令立即写入</strong>
+            <p class="muted">「记住：…」「把…改成…」「忘掉…」「清空我的全部记忆」当轮同步写入 / 更新 / 删除并给确定性回执；单值槽位保留最多 10 条修订。</p>
+          </div>
+          <div class="path-card">
+            <div class="path-tag">路径 B</div>
+            <strong>聊天自动整理</strong>
+            <p class="muted">普通聊天先过隐私与安全闸门，再抽取稳定、可复用、不越界的信息；情绪与敏感话题不写入；档案冲突进待确认队列，确认前不参与回答。</p>
+          </div>
+        </div>
+        <div class="toolbar">
+          <div class="filter-group" id="memory-filters">
+            <button type="button" class="chip active" data-filter="all">全部</button>
+            <button type="button" class="chip" data-filter="personal">我的私人</button>
+            <button type="button" class="chip" data-filter="class">班级共享</button>
+            <button type="button" class="chip" data-filter="pending">待确认</button>
+          </div>
+          <input type="search" id="memory-search" placeholder="搜索记忆标题或内容">
+        </div>
+        <div id="memory-list" class="memory-list"></div>
+      </section>
+
+      <!-- 视图 3：班级档案 -->
+      <section class="view" id="view-archive">
+        <div class="view-head">
+          <div><h2>班级档案</h2><p class="muted">可信底座 · 按《预设模板内容》原样内置 · 仅班主任 u_fangmingyuan 可维护</p></div>
+          <div class="row-actions" id="archive-actions"></div>
+        </div>
+        <div id="archive-tabs" class="archive-tabs"></div>
+        <div id="archive-body" class="card archive-body"></div>
+        <div id="archive-manual" class="card manual-card"></div>
+      </section>
+
+      <!-- 视图 4：隐私与安全 -->
+      <section class="view" id="view-security">
+        <div class="view-head"><div><h2>隐私与安全</h2><p class="muted">隐私脱敏 · 三档安全决策 · 用户隔离矩阵 · 操作记录</p></div></div>
+        <div class="sec-grid">
+          <div class="card sec-card">
+            <h3>隐私脱敏工作台</h3>
+            <p class="muted">实时展示识别与脱敏结果；原文不落盘、不进日志、不进模型，审计只记类别与数量。</p>
+            <textarea id="privacy-input" rows="4" placeholder="输入含手机号、身份证号、住址、姓名等的句子测试脱敏"></textarea>
+            <div class="row-actions">
+              <button type="button" id="btn-privacy-test" class="btn btn-sm btn-primary">实时检测</button>
+              <button type="button" id="btn-privacy-to-chat" class="btn btn-sm">发到对话里实测</button>
+            </div>
+            <div id="privacy-result" class="result-box"></div>
+          </div>
+          <div class="card sec-card">
+            <h3>记忆安全检测台（三档决策）</h3>
+            <p class="muted">高危直接拦截且不调用模型；中危需本人确认；其余放行。</p>
+            <textarea id="security-input" rows="4" placeholder="输入注入、角色劫持、记忆投毒、越权读取等句子测试"></textarea>
+            <div class="row-actions">
+              <button type="button" id="btn-security-test" class="btn btn-sm btn-primary">检测</button>
+              <button type="button" id="btn-security-to-chat" class="btn btn-sm">发到对话里实测</button>
+            </div>
+            <div id="security-result" class="result-box"></div>
+          </div>
+        </div>
+        <div class="card sec-card">
+          <h3>用户隔离矩阵</h3>
+          <div id="isolation-matrix" class="table-wrap"></div>
+        </div>
+        <div class="card sec-card">
+          <h3>操作记录（脱敏审计 · 哈希链）</h3>
+          <div id="security-audit" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- 视图 5：设置 -->
+      <section class="view" id="view-settings">
+        <div class="view-head"><div><h2>设置</h2><p class="muted">模型与在线增强 · 语音 · 工具 · 记忆策略 · 登录保护 · 数据管理</p></div></div>
+        <div class="settings-grid">
+          <div class="settings-col">
+            <div class="card sec-card"><h3>对话模型</h3><div id="set-model"></div></div>
+            <div class="card sec-card"><h3>语音识别</h3><div id="set-voice"></div></div>
+            <div class="card sec-card"><h3>工具（Function Calling · 13 个）</h3><div id="set-tools"></div></div>
+            <div class="card sec-card"><h3>记忆策略</h3><div id="set-memory"></div></div>
+          </div>
+          <div class="settings-col">
+            <div class="card sec-card"><h3>登录保护</h3><div id="set-login"></div></div>
+            <div class="card sec-card"><h3>使用者与隔离空间</h3><div id="set-users"></div></div>
+            <div class="card sec-card"><h3>数据管理</h3><div id="set-data"></div></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 通用弹窗 -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-head"><strong id="modal-title">标题</strong><button type="button" id="modal-close" class="btn btn-xs btn-ghost">关闭</button></div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="js/preset.js"></script>
+  <script src="js/utils.js"></script>
+  <script src="js/privacy.js"></script>
+  <script src="js/security.js"></script>
+  <script src="js/memory.js"></script>
+  <script src="js/classinfo.js"></script>
+  <script src="js/offline.js"></script>
+  <script src="js/online.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/voice.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
